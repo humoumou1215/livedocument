@@ -1,0 +1,46 @@
+name: Stage npm preview
+on:
+  push:
+    branches: [release/npm-preview-0.1.1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: livedocument-npm-first-release
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: npm-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Verify release and package
+        run: |
+          node -e 'const p = require("./package.json"); if (p.name !== "livedocument" || p.version !== "0.1.1" || p.private) process.exit(1)'
+          npm run check
+          npm test
+          npm run test:package
+          npm pack
+          npm publish ./livedocument-0.1.1.tgz --access public --dry-run
+      - name: Submit tested tarball for npm maintainer approval
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::notice::Dry run only. Configure NPM_STAGE_TOKEN in the npm-release environment to submit for npm approval."
+            exit 0
+          fi
+          if npm view livedocument@0.1.1 version | grep -qx '0.1.1'; then
+            echo "::notice::livedocument@0.1.1 is already published."
+            exit 0
+          fi
+          npm stage publish ./livedocument-0.1.1.tgz --access public
