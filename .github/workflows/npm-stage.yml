@@ -31,16 +31,46 @@ jobs:
           npm run test:package
           npm pack
           npm publish ./livedocument-0.1.1.tgz --access public --dry-run
-      - name: Submit tested tarball for npm maintainer approval
+      - name: Install pinned diagnostic npm CLI without release credentials
+        run: npm install --prefix "$RUNNER_TEMP/livedoc-npm" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Diagnose registry access and submit the same tested tarball
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::Dry run only. Configure NPM_STAGE_TOKEN in the npm-release environment to submit for npm approval."
+            echo "::error::NPM_STAGE_TOKEN is missing from the npm-release environment."
+            exit 1
+          fi
+          cli() { node "$RUNNER_TEMP/livedoc-npm/node_modules/npm/bin/npm-cli.js" "$@"; }
+          echo "Diagnostic npm CLI $(cli --version)"
+          status=$(curl --silent --show-error --max-time 15 --output "$RUNNER_TEMP/livedoc-version.json" --write-out '%{http_code}' 'https://registry.npmjs.org/livedocument/0.1.1')
+          echo "Public API status for livedocument@0.1.1: $status"
+          if [ "$status" = 200 ]; then
+            echo "::notice::The exact public version already exists; no upload performed."
             exit 0
           fi
-          if npm view livedocument@0.1.1 version | grep -qx '0.1.1'; then
-            echo "::notice::livedocument@0.1.1 is already published."
-            exit 0
+          if [ "$status" != 404 ]; then
+            echo "::error::Public version lookup returned an inconclusive response."
+            exit 1
           fi
-          npm stage publish ./livedocument-0.1.1.tgz --access public
+          if identity=$(cli whoami 2>"$RUNNER_TEMP/livedoc-whoami.err"); then
+            if [ "$identity" != humoumou ]; then
+              echo "::error::npm recognized the token, but it belongs to a different npm account."
+              exit 1
+            fi
+            echo "npm accepted the token and confirmed the expected account."
+          else
+            echo "::warning::npm whoami did not verify the token. Testing the package-specific staging permission."
+            grep -oE 'npm error code [A-Z0-9_]+' "$RUNNER_TEMP/livedoc-whoami.err" || true
+          fi
+          if cli stage list livedocument --json >"$RUNNER_TEMP/livedoc-stage-list.json" 2>"$RUNNER_TEMP/livedoc-stage-list.err"; then
+            if node -e 'const j=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));const matches=o=>o&&typeof o==="object"&&(o.version==="0.1.1"||Object.values(o).some(matches));process.exit(matches(j)?0:1)' "$RUNNER_TEMP/livedoc-stage-list.json"; then
+              echo "::notice::The exact version is already staged; no duplicate upload performed."
+              exit 0
+            fi
+            echo "npm stage list did not show 0.1.1 for this package."
+          else
+            echo "::warning::The token did not read the staging list; this is not proof of missing stage permission."
+            grep -oE 'npm error code [A-Z0-9_]+' "$RUNNER_TEMP/livedoc-stage-list.err" || true
+          fi
+          cli stage publish ./livedocument-0.1.1.tgz --access public
