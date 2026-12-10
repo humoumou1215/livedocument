@@ -5,6 +5,9 @@ import {randomBytes, randomInt, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {DEFAULT_PORT, saveState, deleteStateIfOwned} from './settings.js';
 
+import {hasLocalTrust,audit} from './local-trust.js';
+import {validateOperation} from './bridge/workbook-ops.js';
+
 const {version} = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
 const MAX_REQUEST = 256 * 1024;
@@ -50,11 +53,12 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
   function dispatch(t) {
     if(t.active || !t.queue.length || !t.waiters.length)return;
     t.active=t.queue.shift();
-    const waiter=t.waiters.shift();waiter({id:t.active.id,code:t.active.code,timeoutMs:t.active.timeoutMs,deadline:t.active.deadline});
+    const waiter=t.waiters.shift();waiter({id:t.active.id,code:t.active.code,operation:t.active.operation,timeoutMs:t.active.timeoutMs,deadline:t.active.deadline});
   }
-  function targetAuth(req,data) {
+  async function targetAuth(req,data) {
     const t=targets.get(data.targetId);
     if(!t || !equal(req.headers.authorization?.replace(/^Bearer /,'')||'',t.bridgeToken)) throw fail(401,'Invalid bridge credentials','UNAUTHORIZED');
+    if(t.mode==='local-wps'&&!await hasLocalTrust(env,t.installKey)){drop(t);throw fail(403,'Local WPS trust revoked','TRUST_REVOKED');}
     t.lastSeen=Date.now();return t;
   }
   function resultFor(t,data) {
@@ -83,6 +87,8 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
         '/bridge/office.html':['./bridge/office.html','text/html; charset=utf-8'],
         '/bridge/client.js':['./bridge/client.js','text/javascript; charset=utf-8'],
         '/bridge/wps.js':['./bridge/wps.js','text/javascript; charset=utf-8'],
+        '/bridge/wps-local.js':['./bridge/wps-local.js','text/javascript; charset=utf-8'],
+        '/bridge/workbook-ops.js':['./bridge/workbook-ops.js','text/javascript; charset=utf-8'],
         '/bridge/office.js':['./bridge/office.js','text/javascript; charset=utf-8'],
         '/bridge/panel.css':['./bridge/panel.css','text/css; charset=utf-8'],
         '/bridge/panel.js':['./bridge/panel.js','text/javascript; charset=utf-8'],
@@ -94,9 +100,12 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
     }
     if(req.method==='GET'&&u.pathname.startsWith('/wps-addon/')) {
       const map={'/wps-addon/':'../adapters/wps/index.html','/wps-addon/ribbon.xml':'../adapters/wps/ribbon.xml','/wps-addon/main.js':'../adapters/wps/main.js','/wps-addon/index.html':'../adapters/wps/index.html'};
-      if(!map[u.pathname])throw fail(404,'Not found','NOT_FOUND');
-      const content=await readFile(new URL(map[u.pathname],import.meta.url));
-      res.writeHead(200,{'Content-Type':u.pathname.endsWith('.xml')?'application/xml':(u.pathname.endsWith('.html')||u.pathname.endsWith('/'))?'text/html; charset=utf-8':'text/javascript','Cache-Control':'no-store'});res.end(content);return;
+      const local=/^\/wps-addon\/local\/([a-f0-9]{64})\/(.*)$/.exec(u.pathname);
+      if(local&&!await hasLocalTrust(env,local[1]))throw fail(404,'Not found','NOT_FOUND');
+      const asset=local?'/wps-addon/'+local[2]:u.pathname;
+      if(!Object.hasOwn(map,asset))throw fail(404,'Not found','NOT_FOUND');
+      const content=await readFile(new URL(map[asset],import.meta.url));
+      res.writeHead(200,{'Content-Type':asset.endsWith('.xml')?'application/xml':(asset.endsWith('.html')||asset.endsWith('/'))?'text/html; charset=utf-8':'text/javascript','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});res.end(content);return;
     }
     if(req.method==='GET'&&u.pathname==='/v1/status') {auth(req,cliToken);prune();respond(res,200,{ok:true,pid:process.pid,port:expectedPort,targets:targets.size,version});return;}
     if(req.method==='POST'&&u.pathname==='/v1/stop') {auth(req,cliToken);respond(res,200,{ok:true});setImmediate(()=>stop());return;}
@@ -113,16 +122,48 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
       targets.set(id,{id,bridgeToken,host:hostType,kind,name:String(data.name||'Untitled').slice(0,200),lastSeen:Date.now(),queue:[],active:null,waiters:[]});
       respond(res,200,{ok:true,targetId:id,bridgeToken});return;
     }
-    if(req.method==='GET'&&u.pathname==='/v1/targets') {auth(req,cliToken);prune();respond(res,200,{ok:true,targets:[...targets.values()].map(({id,host,kind,name,lastSeen})=>({id,host,kind,name,lastSeen:new Date(lastSeen).toISOString()}))});return;}
-    if(req.method==='POST'&&u.pathname==='/v1/execute') {
+    if(req.method==='POST'&&u.pathname==='/v1/wps/local-attach') {
+      if(origin!==protocol+'://'+h)throw fail(403,'Local WPS installation not authorized','TRUST_REQUIRED');
+      const {installKey}=await body(req);
+      if(!await hasLocalTrust(env,installKey))throw fail(403,'Local WPS installation not authorized','TRUST_REQUIRED');
+      prune();
+      if([...targets.values()].filter(t=>t.mode==='local-wps').length>=8)
+        throw fail(429,'Too many local WPS sessions','RATE_LIMIT');
+      const id=rand(8),bridgeToken=rand(32);
+      targets.set(id,{id,bridgeToken,host:'wps',kind:'spreadsheet',mode:'local-wps',installKey,name:'WPS Spreadsheets',lastSeen:Date.now(),queue:[],active:null,waiters:[]});
+      respond(res,200,{ok:true,targetId:id,bridgeToken});return;
+    }
+    if(req.method==='GET'&&u.pathname==='/v1/targets') {auth(req,cliToken);prune();respond(res,200,{ok:true,targets:[...targets.values()].map(({id,host,kind,name,mode,lastSeen})=>({id,host,kind,name,mode,lastSeen:new Date(lastSeen).toISOString()}))});return;}
+    if(req.method==='POST'&&['/v1/execute','/v1/wps/operation'].includes(u.pathname)) {
       auth(req,cliToken);prune();const data=await body(req);
       const t=targets.get(data.targetId);if(!t)throw fail(404,'Target not found or disconnected','TARGET_NOT_FOUND');
-      const code=validateText(data.code,MAX_CODE,'code');
+      const bounded=u.pathname==='/v1/wps/operation';
+      if(bounded!==(t.mode==='local-wps'))throw fail(403,'Use workbook operations for trusted WPS; raw scripts require a separately paired session','OPERATION_SCOPE');
+      let code, operation;
+      if(bounded){
+        if(!await hasLocalTrust(env,t.installKey))throw fail(403,'Local WPS trust revoked','TRUST_REVOKED');
+        try{operation=validateOperation(data.operation);}catch(e){throw fail(400,e.message,'VALIDATION');}
+      }else code=validateText(data.code,MAX_CODE,'code');
       const timeoutMs=Math.min(120_000,Math.max(1000,Number(data.timeoutMs)||30_000));
       const id=rand(12);
+      const record=operation&&{id,targetId:t.id,operation:operation.kind,book:operation.book,sheet:operation.sheet,range:operation.range};
+      if(record){
+        try{await audit(env,{...record,event:'requested'});}catch{throw fail(503,'Audit log unavailable; operation not sent','AUDIT_UNAVAILABLE');}
+      }
       let done=false, timer;
-      const finish=(status,value)=>{if(done)return;done=true;clearTimeout(timer);respond(res,status,value);};
-      const job={id,code,timeoutMs,deadline:Date.now()+timeoutMs,finish};
+      const finish=(status,value)=>{
+        if(done)return;done=true;clearTimeout(timer);
+        if(!record){respond(res,status,value);return;}
+        const workbooks=record.operation==='workbooks'&&Array.isArray(value.result)
+          ?value.result.slice(0,200).filter(w=>typeof w?.id==='string'&&typeof w?.name==='string')
+            .map(({id,name})=>({id:id.slice(0,20),name:name.slice(0,200)})):undefined;
+        void audit(env,{...record,event:'finished',ok:value.ok,errorCode:value.error?.code,workbooks})
+          .then(()=>respond(res,status,value),()=>respond(res,503,{ok:false,error:{code:'AUDIT_RESULT_UNAVAILABLE',message:'Result could not be logged. Check the document before retrying.'}}));
+      };
+      const job={id,code,operation,timeoutMs,deadline:Date.now()+timeoutMs,finish};
+      if(res.destroyed||!targets.has(t.id)||(bounded&&!await hasLocalTrust(env,t.installKey))){
+        finish(503,{ok:false,error:{code:'NOT_DISPATCHED',message:'Target unavailable; operation not sent'}});return;
+      }
       timer=setTimeout(()=>{
         const wasActive=t.active===job;
         if(!wasActive)t.queue=t.queue.filter(j=>j!==job);
@@ -131,18 +172,18 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
         if(wasActive)drop(t,'EXECUTION_TIMEOUT');else dispatch(t);
       },timeoutMs);
       // If caller disconnects before completion, remove this queued work.
-      res.once('close',()=>{if(done)return;const wasActive=t.active===job;if(!wasActive)t.queue=t.queue.filter(j=>j!==job);done=true;clearTimeout(timer);if(wasActive)drop(t,'CALLER_DISCONNECTED');else dispatch(t);});
+      res.once('close',()=>{if(done)return;const wasActive=t.active===job;if(!wasActive)t.queue=t.queue.filter(j=>j!==job);finish(503,{ok:false,error:{code:wasActive?'CALLER_DISCONNECTED_OUTCOME_UNKNOWN':'CALLER_DISCONNECTED'}});if(wasActive)drop(t,'CALLER_DISCONNECTED');else dispatch(t);});
       t.queue.push(job);dispatch(t);return;
     }
     if(req.method==='POST'&&u.pathname==='/v1/bridge/next') {
-      const data=await body(req);const t=targetAuth(req,data);if(t.waiters.length>=1)throw fail(409,'Too many pending polls','POLL_CONFLICT');
+      const data=await body(req);const t=await targetAuth(req,data);if(t.waiters.length>=1)throw fail(409,'Too many pending polls','POLL_CONFLICT');
       let done=false;let timer;
       const release=(job)=>{if(done)return;done=true;clearTimeout(timer);t.waiters=t.waiters.filter(w=>w!==release);if(job)respond(res,200,{ok:true,job});else {res.writeHead(204,{'Cache-Control':'no-store'});res.end();}};
       timer=setTimeout(()=>release(null),POLL_MS);
       t.waiters.push(release);res.once('close',()=>{if(done)return;done=true;clearTimeout(timer);t.waiters=t.waiters.filter(w=>w!==release);});dispatch(t);return;
     }
-    if(req.method==='POST'&&u.pathname==='/v1/bridge/result') {const data=await body(req,MAX_RESULT);const t=targetAuth(req,data);resultFor(t,data);respond(res,200,{ok:true});return;}
-    if(req.method==='POST'&&u.pathname==='/v1/bridge/bye') {const data=await body(req);const t=targetAuth(req,data);drop(t);respond(res,200,{ok:true});return;}
+    if(req.method==='POST'&&u.pathname==='/v1/bridge/result') {const data=await body(req,MAX_RESULT);const t=await targetAuth(req,data);resultFor(t,data);respond(res,200,{ok:true});return;}
+    if(req.method==='POST'&&u.pathname==='/v1/bridge/bye') {const data=await body(req);const t=await targetAuth(req,data);drop(t);respond(res,200,{ok:true});return;}
     throw fail(404,'Not found','NOT_FOUND');
   }
   async function start() {

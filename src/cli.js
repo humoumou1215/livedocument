@@ -6,6 +6,9 @@ import {createRuntime} from './runtime.js';
 import {loadState, DEFAULT_PORT} from './settings.js';
 import {writeWpsPublish} from './wps-install.js';
 
+import {setLocalTrust,localTrustKey,auditPath} from './local-trust.js';
+import {validateOperation} from './bridge/workbook-ops.js';
+
 const {version} = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
 
 const usage=`Live Document CLI (Node.js 20+)
@@ -19,8 +22,13 @@ Usage:
   livedoc wps install           Register WPS Writer, Spreadsheets and Presentation add-ins
   livedoc wps uninstall         Remove Live Document WPS registrations only
   livedoc wps install --dry-run  Show resulting publish.xml without writing
+  livedoc wps install --trust-local-agent  One-time consent for trusted local CLI agents to read/write all open WPS spreadsheets
+  livedoc wps revoke            Disable the one-time WPS agent grant without uninstalling
+  livedoc wps op --target ID --kind workbooks|sheets|selection|read|write
+                --book ID --sheet NAME --range A1:B2 [--values-file values.json]
+  livedoc wps logs              Show the local JSONL audit path
   livedoc targets               List active Office contexts
-  livedoc exec --target ID --code 'return Application.Selection.Address'
+  livedoc exec --target ID --code 'return Application.Selection.Address()'
   livedoc exec --target ID --file script.js [--timeout 30000]
   livedoc exec --target ID --stdin [--timeout 30000]
 
@@ -53,10 +61,30 @@ async function main(){
     throw Error('Runtime did not start; run `livedoc serve` to inspect the error');
   }
   if(cmd==='wps') {
-    const action=args[0];if(!['install','uninstall'].includes(action))throw Error('Expected livedoc wps install|uninstall');
+    const action=args[0],dryRun=args.includes('--dry-run'),grant=args.includes('--trust-local-agent');
+    if(action==='logs'){console.log(JSON.stringify({ok:true,path:auditPath(process.env)}));return;}
+    if(action==='revoke'){await setLocalTrust(false);console.log(JSON.stringify({ok:true,revoked:true}));return;}
+    if(action==='op'){
+      const operation={kind:option(args,'--kind')};
+      for(const key of ['book','sheet','range']){const value=option(args,'--'+key);if(value!==undefined)operation[key]=value;}
+      const file=option(args,'--values-file');
+      if(file)operation.values=JSON.parse(await fs.readFile(file,'utf8'));
+      validateOperation(operation);
+      const targetId=option(args,'--target');
+      if(!targetId)throw Error('Use --target with the local-wps ID from livedoc targets');
+      console.log(JSON.stringify(await connect('/v1/wps/operation','POST',{targetId,operation})));return;
+    }
+    if(!['install','uninstall'].includes(action))throw Error('Expected livedoc wps install|uninstall|op|logs|revoke');
+    if(grant&&process.platform!=='win32')throw Error('Local-agent WPS installation is currently Windows-only');
     let url=`http://127.0.0.1:${Number(process.env.LIVEDOC_PORT||DEFAULT_PORT)}/wps-addon/`;
     try{const st=await loadState();url=`${st.https?'https':'http'}://127.0.0.1:${st.port}/wps-addon/`;}catch{}
-    console.log(JSON.stringify({ok:true,...await writeWpsPublish({action,baseUrl:url,dryRun:args.includes('--dry-run')})}));return;
+    if(!dryRun&&action==='uninstall')await setLocalTrust(false);
+    if(action==='install'){
+      const key=grant&&!dryRun?await setLocalTrust(true):await localTrustKey(process.env);
+      if(key||grant)url+=dryRun?'local/INSTALL_KEY_REDACTED/':'local/'+key+'/';
+    }
+    const result=await writeWpsPublish({action,baseUrl:url,dryRun});
+    console.log(JSON.stringify({ok:true,...result,...grant&&{localAgentTrust:!dryRun,scope:'all open WPS spreadsheets; reads and literal writes'}}));return;
   }
   if(cmd==='stop'){console.log(JSON.stringify(await connect('/v1/stop','POST',{})));return;}
   if(cmd==='status'){console.log(JSON.stringify(await connect('/v1/status')));return;}

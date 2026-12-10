@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {execFile} from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import {createRuntime} from '../src/runtime.js';
+import {setLocalTrust,auditPath} from '../src/local-trust.js';
+import {makeWorkbookOperations,validateOperation} from '../src/bridge/workbook-ops.js';
+const run=promisify(execFile);
+
+test('installed grant attaches WPS without pairing; CLI reads and writes two open books; audit, raw-script and revoke guards',async()=>{
+  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'livedoc-local-'));
+  const env={...process.env,LIVEDOC_HOME:directory};
+  const runtime=createRuntime({port:0,env});
+  const {url,token}=await runtime.start();
+  let killed=false;
+  const worker=new AbortController();
+  async function post(endpoint,body,bearer,origin=url,signal){
+    const response=await fetch(url+endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(origin&&{Origin:origin}),...(bearer&&{Authorization:'Bearer '+bearer})},body:JSON.stringify(body),signal});
+    return {status:response.status,value:response.status===204?null:await response.json()};
+  }
+  async function cli(args){return JSON.parse((await run(process.execPath,['src/cli.js',...args],{env})).stdout);}
+  try {
+    assert.equal((await post('/v1/wps/local-attach',{})).status,403);
+    const installKey=await setLocalTrust(true,env);
+    assert.equal((await post('/v1/wps/local-attach',{})).status,403);
+    assert.equal((await fetch(url+'/wps-addon/local/'+installKey+'/')).status,200);
+    assert.equal((await post('/v1/wps/local-attach',{},null,'https://attacker.invalid')).status,403);
+    assert.equal((await post('/v1/wps/local-attach',{},null,'')).status,403);
+    const attached=await post('/v1/wps/local-attach',{installKey});
+    assert.equal(attached.status,200);
+    const {targetId,bridgeToken}=attached.value;
+    const createBook=(name,value)=>{const range={Value2:value};const sheet={Name:'Sheet1',Range:()=>range};
+      return {Name:name,Worksheets:{Count:1,Item:()=>sheet},range};};
+    const a=createBook('a.xlsx',11),b=createBook('b.xlsx',22);
+    let books=[a,b];
+    const app={get Workbooks(){return {Count:books.length,Item:i=>books[i-1]};},ActiveWorkbook:a,Selection:{Address:()=>'$B$2'}};
+    const execute=makeWorkbookOperations(app);
+    let requestedAtExecution=0;
+    const loop=(async()=>{
+      try{
+        while(!killed){
+          let next=await post('/v1/bridge/next',{targetId},bridgeToken,url,worker.signal);
+          if(next.status===401||next.status===403)return;
+          if(!next.value?.job)continue;
+          const job=next.value.job;
+          const journal=(await fs.readFile(auditPath(env),'utf8')).trim().split('\n').map(JSON.parse);
+          if(journal.some(e=>e.id===job.id&&e.event==='requested'))requestedAtExecution++;
+          let result;
+          try{result={ok:true,result:await execute(job.operation)};}
+          catch(error){result={ok:false,error:error.message};}
+          await post('/v1/bridge/result',{targetId,id:job.id,...result},bridgeToken);
+        }
+      }catch(error){if(!worker.signal.aborted)throw error;}
+    })();
+    try{
+      assert.equal((await cli(['targets'])).targets[0].mode,'local-wps');
+      const op=(...args)=>cli(['wps','op','--target',targetId,...args]);
+      const listed=(await op('--kind','workbooks')).result;
+      assert.deepEqual(listed.map(x=>x.name),['a.xlsx','b.xlsx']);
+      const book=listed[1].id;
+      assert.equal((await post('/v1/execute',{targetId,code:'return 123'},token)).status,403);
+      assert.equal((await op('--kind','read','--book',book,'--sheet','Sheet1','--range','A1')).result,22);
+      const values=path.join(directory,'values.json');
+      await fs.writeFile(values,'[[42]]');
+      const result=await op('--kind','write','--book',book,'--sheet','Sheet1','--range','A1','--values-file',values);
+      assert.equal(result.result.cells,1);
+      assert.equal(a.range.Value2,11);
+      assert.equal(b.range.Value2,42);
+      assert.equal((await op('--kind','read','--book',book,'--sheet','Sheet1','--range','A1')).result,42);
+      books=[a]; const after=(await op('--kind','workbooks')).result;
+      assert.equal(after.length,1);
+      await assert.rejects(()=>op('--kind','read','--book',book,'--sheet','Sheet1','--range','A1'),/Workbook is no longer open/);
+      assert.equal(requestedAtExecution,6);
+      const log=(await fs.readFile(auditPath(env),'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(log.filter(e=>e.operation==='write'&&e.ok).length,1);
+      assert.ok(log.every(e=>!('values' in e)&&!('result' in e)&&!('installKey' in e)));
+      await fs.rm(auditPath(env));
+      await fs.mkdir(auditPath(env));
+      await assert.rejects(()=>op('--kind','workbooks'),/Audit log unavailable/);
+      assert.equal(requestedAtExecution,6);
+      await cli(['wps','revoke']);
+      assert.equal((await post('/v1/wps/operation',{targetId,operation:{kind:'workbooks'}},token)).status,403);
+      assert.equal((await post('/v1/wps/local-attach',{})).status,403);
+    }finally{worker.abort();await loop;}
+  }finally{killed=true;worker.abort();await runtime.stop();await fs.rm(directory,{recursive:true,force:true});}
+});
+
+test('structured operations reject formulas, malformed ranges, oversized batches and raw code',()=>{
+  const op={kind:'write',book:'1',sheet:'Sheet1',range:'A1',values:[[1]]};
+  assert.equal(validateOperation(op),op);
+  for(const patch of [{values:[[' =1+1']]},{values:[[1,2]]},{range:'A1:XFD100'},{range:'Other!A1'},{range:'XFE1'},{range:'B2:A1'},{code:'return 1'}]){
+    assert.throws(()=>validateOperation({...op,...patch}));
+  }
+});
