@@ -85,7 +85,7 @@ The browser-side bridge initiates outbound requests to localhost; the CLI does n
 Node.js **20 or newer**. No npm dependencies, network access, model subscription, or MCP server is required to run the CLI and runtime. Office.js itself is loaded from Microsoft's hosted script by the Office bridge, so **Microsoft Office integration is not fully offline out of the box**.
 
 ```sh
-npm install -g livedocument@0.1.1  # once this version is listed on npm
+npm install -g @humoumou/livedocument@0.1.1
 livedoc --version
 livedoc start
 livedoc status
@@ -93,7 +93,7 @@ livedoc pair
 ```
 
 Before the registry release, install a verified tarball with
-`npm install -g ./livedocument-0.1.1.tgz`. For source builds and package verification see [Release and smoke testing](docs/RELEASE.md).
+`npm install -g ./humoumou-livedocument-0.1.1.tgz`. For source builds and package verification see [Release and smoke testing](docs/RELEASE.md).
 
 For WPS, run `livedoc wps install --dry-run` to inspect the changes, then `livedoc wps install` and restart WPS. The installer preserves other entries and backs up any existing `publish.xml`; `livedoc wps uninstall` removes only the entries it added.
 
