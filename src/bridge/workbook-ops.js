@@ -43,7 +43,7 @@ export function makeWorkbookOperations(app) {
     known=live;
     return live;
   }
-  return async function execute(op){
+  return async function execute(op,beforeWrite=()=>{}){
     validateOperation(op);
     const live=openBooks();
     if(op.kind==='workbooks')return [...live].map(([id,book])=>({id,name:book.Name}));
@@ -65,6 +65,7 @@ export function makeWorkbookOperations(app) {
     if(op.kind==='read')return range.Value2;
     if(op.kind==='read-format')return range.NumberFormat;
     if(book.ReadOnly||sheet.ProtectContents)throw Error('Workbook or worksheet is not writable');
+    beforeWrite();
     if(op.kind==='format'){range.NumberFormat=op.format;return {range:op.range};}
     range.Value2=op.values.length===1&&op.values[0].length===1?op.values[0][0]:op.values;
     return {range:op.range,cells:op.values.length*op.values[0].length};

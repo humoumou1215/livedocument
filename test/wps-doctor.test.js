@@ -23,7 +23,12 @@ test('doctor guides clean Windows onboarding, stale registration, and missing br
     assert.equal((await doctor()).state,'RUNTIME_VERSION_MISMATCH');
     runtime.version='test-version';
     assert.equal((await doctor()).state,'TRUST_NOT_ENABLED');
+    await fs.writeFile(path.join(root,'wps-local-trust.json'),JSON.stringify({
+      policy:1,windowsWpsAllOpenWorkbooks:true,key:'a'.repeat(64)
+    }));
+    assert.equal((await doctor()).state,'TRUST_NOT_ENABLED');
     const key=await setLocalTrust(true,env);
+    assert.notEqual(key,'a'.repeat(64));
     assert.equal((await doctor()).state,'REGISTRATION_MISMATCH');
     const {file}=await writeWpsPublish({directory:env.LIVEDOC_WPS_ADDONS_DIR,
       baseUrl:'http://127.0.0.1:18765/wps-addon/local/'+key+'/'});

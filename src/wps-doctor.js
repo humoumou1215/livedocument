@@ -20,7 +20,9 @@ export async function wpsDoctor({connect,version,platform=process.platform,env=p
   }
   if (!hasLocalSheetRegistration(xml,runtime.port,key,runtime.https))
     return result('REGISTRATION_MISMATCH','Have the Windows user rerun livedoc wps install --trust-local-agent on this runtime, then fully restart WPS.');
-  const targets=(await connect('/v1/targets')).targets.filter(t=>t.mode==='local-wps').map(t=>t.id);
+  let targets;
+  try{targets=(await connect('/v1/targets')).targets.filter(t=>t.mode==='local-wps').map(t=>t.id);}
+  catch{return result('RUNTIME_UNREACHABLE','The runtime stopped or restarted during the check. Run livedoc start and retry doctor.');}
   if(!targets.length) return result('WPS_NOT_CONNECTED','Open the intended workbook in WPS Spreadsheets. Fully quit and relaunch WPS with livedoc running. If still disconnected, check WPS edition/version and whether JS add-ins are enabled.');
   return result('CONNECTED','List workbooks for the target and use its current workbook ID. If the requested file is missing, ask the user to open it.',{targets});
 }

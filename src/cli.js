@@ -120,7 +120,7 @@ async function main(){
       let result, failure;
       try{
         result=await runWorkbookScript({code,book,timeoutMs,send:async(operation,remaining)=>{
-          const reply=await connect('/v1/wps/operation','POST',{targetId,operation,scriptId,timeoutMs:remaining},
+          const reply=await connect('/v1/wps/operation','POST',{targetId,operation,scriptId,deadlineAt:Date.now()+remaining},
             AbortSignal.timeout(remaining));
           return reply.result;
         }});

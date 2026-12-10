@@ -62,6 +62,10 @@ test('installed grant attaches WPS without pairing; CLI reads and writes two ope
       assert.deepEqual(listed.map(x=>x.name),['a.xlsx','b.xlsx']);
       const book=listed[1].id;
       assert.equal((await post('/v1/execute',{targetId,code:'return 123'},token)).status,403);
+      const expired=await post('/v1/wps/operation',{targetId,operation:{kind:'sheets',book},
+        scriptId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',deadlineAt:Date.now()-1},token);
+      assert.equal(expired.status,504);
+      assert.equal(expired.value.error.code,'TIMEOUT');
       assert.equal((await op('--kind','read','--book',book,'--sheet','Sheet1','--range','A1')).result,22);
       const values=path.join(directory,'values.json');
       await fs.writeFile(values,'[[42]]');

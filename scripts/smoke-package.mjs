@@ -49,7 +49,7 @@ try {
   assert.equal((await json('start')).alreadyRunning,true);
   const base=`http://127.0.0.1:${state.port}`;
   assert.equal((await fetch(base+'/wps-addon/')).headers.get('content-type'),'text/html; charset=utf-8');
-  for(const asset of ['/wps-addon/','/wps-addon/main.js','/wps-addon/ribbon.xml','/bridge/wps.html','/bridge/office.html','/bridge/panel.js','/bridge/client.js','/bridge/icon.png']){
+  for(const asset of ['/wps-addon/','/wps-addon/main.js','/wps-addon/ribbon.xml','/bridge/wps.html','/bridge/wps-startup.js','/bridge/office.html','/bridge/panel.js','/bridge/client.js','/bridge/icon.png']){
     assert.equal((await fetch(base+asset)).status,200,asset);
   }
   assert.equal((await json('wps','install','--dry-run')).changed,true);
@@ -71,15 +71,21 @@ try {
   assert.equal(job.code,'return 42');
   await post('/v1/bridge/result',{targetId,id:job.id,ok:true,result:42},bridgeToken);
   assert.equal((await running).result,42);
-  const {setLocalTrust}=await import('../src/local-trust.js');
+  const {localTrustKey,setLocalTrust}=await import('../src/local-trust.js');
   const {writeWpsPublish}=await import('../src/wps-install.js');
-  const installKey=await setLocalTrust(true,env);
-  const registration=()=>writeWpsPublish({directory:env.LIVEDOC_WPS_ADDONS_DIR,baseUrl:base+'/wps-addon/local/'+installKey+'/'});
+  let installKey;
   if(process.platform==='win32') {
-    assert.equal((await json('wps','doctor')).state,'REGISTRATION_MISMATCH');
-    assert.equal((await json('wps','install','--trust-local-agent')).ok,true);
+    assert.equal((await json('wps','doctor')).state,'TRUST_NOT_ENABLED');
+    const grant=await json('wps','install','--trust-local-agent');
+    assert.equal(grant.ok,true);
     assert.equal((await json('wps','doctor')).state,'WPS_NOT_CONNECTED');
-  } else await registration();
+    installKey=await localTrustKey(env);
+    assert.match(installKey,/^[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(grant).includes(installKey));
+  } else {
+    installKey=await setLocalTrust(true,env);
+    await writeWpsPublish({directory:env.LIVEDOC_WPS_ADDONS_DIR,baseUrl:base+'/wps-addon/local/'+installKey+'/'});
+  }
   const connected=await fetch(base+'/v1/wps/local-attach',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({installKey})});
   assert.equal(connected.status,200);
   const {targetId:wpsTarget,bridgeToken:wpsToken}=await connected.json();

@@ -87,6 +87,7 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
         '/bridge/office.html':['./bridge/office.html','text/html; charset=utf-8'],
         '/bridge/client.js':['./bridge/client.js','text/javascript; charset=utf-8'],
         '/bridge/wps.js':['./bridge/wps.js','text/javascript; charset=utf-8'],
+        '/bridge/wps-startup.js':['./bridge/wps-startup.js','text/javascript; charset=utf-8'],
         '/bridge/wps-local.js':['./bridge/wps-local.js','text/javascript; charset=utf-8'],
         '/bridge/workbook-ops.js':['./bridge/workbook-ops.js','text/javascript; charset=utf-8'],
         '/bridge/office.js':['./bridge/office.js','text/javascript; charset=utf-8'],
@@ -144,10 +145,15 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
         if(!await hasLocalTrust(env,t.installKey))throw fail(403,'Local WPS trust revoked','TRUST_REVOKED');
         try{operation=validateOperation(data.operation);}catch(e){throw fail(400,e.message,'VALIDATION');}
       }else code=validateText(data.code,MAX_CODE,'code');
-      const timeoutMs=Math.min(120_000,Math.max(1000,Number(data.timeoutMs)||30_000));
-      const scriptId = data.scriptId;
+      let timeoutMs=Math.min(120_000,Math.max(1000,Number(data.timeoutMs)||30_000));
+      const scriptId = bounded ? data.scriptId : undefined;
       if (bounded && scriptId !== undefined && (typeof scriptId !== 'string' ||
           !/^[a-f0-9-]{36}$/.test(scriptId))) throw fail(400,'Invalid script ID','VALIDATION');
+      const scripted = scriptId !== undefined;
+      const deadline = scripted ? data.deadlineAt : Date.now()+timeoutMs;
+      if(scripted && (!Number.isSafeInteger(deadline) || deadline > Date.now()+120_000))
+        throw fail(400,'Invalid script deadline','VALIDATION');
+      if(scripted && deadline <= Date.now())throw fail(504,'Script deadline expired before dispatch','TIMEOUT');
       const id=rand(12);
       const record=operation&&{id,targetId:t.id,operation:operation.kind,scriptId,book:operation.book,sheet:operation.sheet,range:operation.range};
       if(record){
@@ -163,10 +169,14 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
         void audit(env,{...record,event:'finished',ok:value.ok,errorCode:value.error?.code,workbooks})
           .then(()=>respond(res,status,value),()=>respond(res,503,{ok:false,error:{code:'AUDIT_RESULT_UNAVAILABLE',message:'Result could not be logged. Check the document before retrying.'}}));
       };
-      const job={id,code,operation,timeoutMs,deadline:Date.now()+timeoutMs,finish};
       if(res.destroyed||!targets.has(t.id)||(bounded&&!await hasLocalTrust(env,t.installKey))){
         finish(503,{ok:false,error:{code:'NOT_DISPATCHED',message:'Target unavailable; operation not sent'}});return;
       }
+      if(scripted) {
+        timeoutMs=deadline-Date.now();
+        if(timeoutMs<=0){finish(504,{ok:false,error:{code:'TIMEOUT',message:'Script deadline expired before dispatch'}});return;}
+      }
+      const job={id,code,operation,timeoutMs,deadline:scripted?deadline:Date.now()+timeoutMs,finish};
       timer=setTimeout(()=>{
         const wasActive=t.active===job;
         if(!wasActive)t.queue=t.queue.filter(j=>j!==job);

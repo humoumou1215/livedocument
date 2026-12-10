@@ -13,8 +13,11 @@ export async function startLocalWps(Application,installKey){
         await startBridge({
           endpoint:'/v1/wps/local-attach', metadata:{installKey,host:'wps',kind:'spreadsheet',name:'Windows WPS spreadsheet session'},
           execute:job=>{
-            if(Date.now()>=job.deadline)throw Error('Job expired before execution');
-            return execute(job.operation);
+            const check=()=>{
+              if(Date.now()>=job.deadline)throw Error('Job expired before execution');
+            };
+            check();
+            return execute(job.operation,check);
           }
         });
       }catch(error){

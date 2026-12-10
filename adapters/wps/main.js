@@ -7,15 +7,16 @@ function LiveDocumentConnect() {
   pane.Visible=true;
 }
 
-// The installed add-in loads this background page at WPS startup. No document
-// or task pane is required for subsequent bounded workbook operations.
+// Keep the manual Connect callback parseable even on WPS engines without
+// module support. Only the trusted spreadsheet registration loads a module.
+var liveDocumentStartupQueued=false;
 function LiveDocumentStartup() {
-  var app=window.Application || window.wps;
-  var match=window.location.pathname.match(/^\/wps-addon\/local\/([a-f0-9]{64})\//);
-  if(!app||!match)return;
-  import('/bridge/wps-local.js').then(function (mod) {
-    return mod.startLocalWps(app,match[1]);
-  }).catch(function (error) { console.error('Live Document background bridge',error); });
+  if(liveDocumentStartupQueued||!/^\/wps-addon\/local\/[a-f0-9]{64}\//.test(window.location.pathname))return;
+  liveDocumentStartupQueued=true;
+  var script=document.createElement('script');
+  script.type='module';
+  script.src='/bridge/wps-startup.js';
+  document.head.appendChild(script);
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',LiveDocumentStartup,{once:true});
 else LiveDocumentStartup();

@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/cli.js serve",
     "test": "node --test",
-    "check": "node --check src/wps-script.js && node --check src/runtime.js && node --check src/cli.js && node --check src/wps-install.js && node --check src/bridge/client.js && node --check src/local-trust.js && node --check src/bridge/workbook-ops.js && node --check src/bridge/wps-local.js && node --check src/bridge/wps.js && node --check src/bridge/office.js && node --check src/bridge/panel.js && node --check adapters/wps/main.js && node --check scripts/smoke-package.mjs",
+    "check": "node --check src/wps-script.js && node --check src/wps-doctor.js && node --check src/bridge/wps-startup.js && node --check src/runtime.js && node --check src/cli.js && node --check src/wps-install.js && node --check src/bridge/client.js && node --check src/local-trust.js && node --check src/bridge/workbook-ops.js && node --check src/bridge/wps-local.js && node --check src/bridge/wps.js && node --check src/bridge/office.js && node --check src/bridge/panel.js && node --check adapters/wps/main.js && node --check scripts/smoke-package.mjs",
     "test:package": "node scripts/smoke-package.mjs"
   },
   "engines": {
