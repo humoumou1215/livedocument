@@ -1,0 +1,43 @@
+name: Diagnose scoped npm visibility
+on:
+  push:
+    branches: [release/npm-scoped-0.1.1]
+    paths: [.github/workflows/npm-scoped-visibility.yml]
+permissions:
+  contents: read
+jobs:
+  read-only:
+    if: github.repository == 'humoumou1215/livedocument'
+    runs-on: ubuntu-latest
+    environment: npm-release
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Check owner-visible version and access
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_DIRECT_PUBLISH_TOKEN }}
+        run: |
+          export npm_config_fetch_retries=0
+          export npm_config_fetch_timeout=12000
+          test -n "$NODE_AUTH_TOKEN"
+          test "$(npm whoami)" = humoumou
+          npm access get status @humoumou/livedocument --json || true
+          npm view @humoumou/livedocument@0.1.1 name version dist.integrity --json || true
+      - name: Check public metadata and install
+        run: |
+          unset NODE_AUTH_TOKEN
+          export NPM_CONFIG_USERCONFIG=/dev/null
+          export npm_config_cache=$(mktemp -d)
+          export npm_config_fetch_retries=0
+          export npm_config_fetch_timeout=12000
+          npm view @humoumou/livedocument@0.1.1 name version dist.integrity --json
+          curl -fsS --max-time 30 -o "$RUNNER_TEMP/scoped.tgz" 'https://registry.npmjs.org/@humoumou/livedocument/-/livedocument-0.1.1.tgz'
+          test "$(printf 'sha512-'; openssl dgst -sha512 -binary "$RUNNER_TEMP/scoped.tgz" | openssl base64 -A)" = 'sha512-XkPjYHweXqPykyrfsV8XY8USagY4HMcZvmDjFn3jTQc50r1NjOWCxR17VSlohP0d16Q+X/McojVzVFZtvmx8Bw=='
+          prefix=$(mktemp -d)
+          npm install -g --prefix "$prefix" --no-audit --no-fund @humoumou/livedocument@0.1.1
+          version=$("$prefix/bin/livedoc" --version)
+          test "$version" = '0.1.1'
+          printf 'Verified livedoc --version: %s\n' "$version"
