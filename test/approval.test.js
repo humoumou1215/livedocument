@@ -1,26 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runApprovedJob,verifyPairedDocument} from '../src/bridge/client.js';
-import {wpsIdentity} from '../src/bridge/wps.js';
 import {officeExecute,officeIdentity} from '../src/bridge/office.js';
 
 const job={code:'return 42',deadline:20};
 function fixture(){
-  const app={ActiveWorkbook:{Name:'test.xlsx',FullName:'C:/a/test.xlsx'}};
-  const get=()=>wpsIdentity(app);
+  const app={context:{host:'Excel',document:{url:'https://host/a/test.xlsx'}}};
+  const get=()=>officeIdentity(app);
   const paired=get();
   const verify=()=>verifyPairedDocument(get,paired);
   return {app,verify};
 }
-test('WPS target validates the full path, does not accept an unsaved workbook',()=>{
+test('Office pairing rechecks the saved path and requires a saved document',()=>{
   const {app,verify}=fixture();
   assert.doesNotThrow(verify);
-  app.ActiveWorkbook={Name:'test.xlsx',FullName:'C:/b/test.xlsx'};
+  app.context.document.url='https://host/b/test.xlsx';
   assert.throws(verify,/Active document changed/);
-  app.ActiveWorkbook={Name:'test.xlsx',FullName:'test.xlsx'};
-  assert.throws(verify,/Save the WPS document/);
-  app.ActiveWorkbook=null;
-  assert.throws(verify,/No active WPS document/);
+  delete app.context.document.url;
+  assert.throws(verify,/Save the Office document/);
 });
 test('reject, switch, expiration and disconnect prevent execution',async()=>{
   for(const mode of ['reject','switch','expired','disconnect']){
@@ -28,7 +25,7 @@ test('reject, switch, expiration and disconnect prevent execution',async()=>{
     const abort=new AbortController();
     let ran=false,now=10;
     await assert.rejects(runApprovedJob(job,{verify,now:()=>now,signal:abort.signal,execute:()=>{ran=true;},approve:async()=>{
-      if(mode==='switch')app.ActiveWorkbook.FullName='C:/b/test.xlsx';
+      if(mode==='switch')app.context.document.url='https://host/b/test.xlsx';
       if(mode==='expired')now=20;
       if(mode==='disconnect')abort.abort();
       return mode!=='reject';

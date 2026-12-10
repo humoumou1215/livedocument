@@ -11,7 +11,7 @@ export async function startLocalWps(Application,installKey){
     while(true){
       try{
         await startBridge({
-          endpoint:'/v1/wps/local-attach', metadata:{installKey,host:'wps',kind:'spreadsheet',name:'Windows WPS spreadsheet session'},
+          endpoint:'/v1/wps/local-attach', metadata:{installKey,host:'wps',kind:'spreadsheet',name:'WPS spreadsheet session'},
           execute:job=>{
             const check=()=>{
               if(Date.now()>=job.deadline)throw Error('Job expired before execution');

@@ -1,12 +1,14 @@
 # Runtime and protocol
 
-The runtime exists independently of CLI processes. The CLI reads `runtime.json` (PID, port, HTTPS flag, 256-bit CLI token) from a user-private state directory. It makes authenticated requests only to `127.0.0.1`. Browser bridges load scripts from the runtime's own origin and acquire a per-target 256-bit token after redeeming a one-time 8-digit code valid 120 seconds. Only one code redemption is accepted.
+The runtime exists independently of CLI processes. The CLI reads `runtime.json` (PID, port, HTTPS flag, 256-bit CLI token) from a user-private state directory. It makes authenticated requests only to `127.0.0.1`. Bridges load scripts from the runtime's own origin and acquire per-target 256-bit tokens. Office redeems a one-time code valid for 120 seconds. WPS Spreadsheets on Windows or macOS uses a platform-bound one-time, local-user-approved installation key instead. Stale WPS pairing requests are refused without consuming the Office code.
 
 ## Operations
 
 - `GET /v1/status` — CLI bearer; process + health.
 - `POST /v1/pair-code` — CLI bearer; creates temporary pairing code.
-- `POST /v1/pair` — code, `host`, `kind`, `name`; gives `targetId`, bridge bearer.
+- `POST /v1/pair` — Office only; gives `targetId`, bridge bearer.
+- `POST /v1/wps/local-attach` — same-origin WPS installation key; returns ephemeral target and bridge bearer.
+- `POST /v1/wps/operation` — CLI bearer; scoped workbook operations for the selected trusted WPS target.
 - `GET /v1/targets` — CLI bearer; ephemeral execution contexts.
 - `POST /v1/execute` — CLI bearer; target, JS body, timeout; long-running HTTP response.
 - `POST /v1/bridge/next` — bridge bearer; long-polls for one job.
@@ -27,4 +29,4 @@ An origin-checked browser may access only the same-origin local runtime. All sta
 
 ## Limitations / future hardening
 
-The shipped bridge requires approval for each raw script. It checks the paired document kind and saved full path/URL before opening the approval and again before execution. The identity is kept in the pane, not sent to the runtime. This is a preflight check, not a file instance ID or a sandbox: a reopened document at the same path can look identical and trusted scripts can themselves switch documents. Remaining work includes real-host acceptance, trusted code signing, legacy WPS compatibility, TLS provisioning, and host-side cancellation.
+The Microsoft Office bridge requires approval for each raw script. It checks the paired document kind and saved full path/URL before opening the approval and again before execution. The identity is kept in the pane, not sent to the runtime. This is a preflight check, not a file instance ID or a sandbox: a reopened document at the same path can look identical and trusted scripts can themselves switch documents. Remaining work includes real-host acceptance, trusted code signing, verified WPS host compatibility, TLS provisioning, and host-side cancellation.

@@ -4,9 +4,9 @@
 
 > **Status: v0.1.1 engineering preview.** CLI, HTTP runtime, pairing, routing, mock WPS and mock Office.js execution have automated tests. **Windows WPS 12.1.0.29690 confirmed stable workbook IDs and read/write on the next.1 candidate. Real WPS close/reopen stale-ID rejection and real Microsoft Office live editing are not yet verified.** This is not a production-ready Office add-in or general-purpose JavaScript sandbox.
 
-## Windows WPS 表格：Agent 一次授权
+## Windows 与 macOS WPS 表格：Agent 一次授权
 
-0.1.2 工程预览新增一次安装授权、WPS 表格脚本和连接诊断，不改变 npm 的稳定版。真实 Windows WPS 后台启动待实机验收。见 [一句话开始、安装和排查](docs/WPS-LOCAL-AGENT.md)。
+本分支仅支持 WPS 表格一次安装授权，Windows 和 macOS 使用同一命令；不提供旧手动配对入口。不改变 npm 上的版本。macOS 一次授权后台启动与 Windows 回归均待实机验收，Office 配对不变。见 [一句话开始、安装和排查](docs/WPS-LOCAL-AGENT.md)。
 
 ## Development status / 开发进度
 
@@ -22,7 +22,7 @@
 | CLI（`start/serve/stop/status/pair/targets/exec`，代码/文件/stdin 输入） | ✅ | 已有 CLI 子进程与 HTTP 集成测试；JSON 输出、错误退出码 |
 | 本地常驻 Runtime、Target Registry、路由、每 Target FIFO 执行 | ✅ | Node 测试覆盖配对、调度和断线/超时等核心路径；宿主环境仍需实测 |
 | 一次性配对码、Runtime/Bridge Token、localhost 限制 | ✅ | 已实现基础认证和限制；**不等于**安全沙箱或完整写操作授权 |
-| WPS Bridge（Writer / Spreadsheets / Presentation） | 🟡 | JS API 执行适配器与加载项面板已写好；真实 WPS 中能否加载、读写仍待验证 |
+| WPS 表格本机桥（Windows / macOS） | 🟡 | 一次授权、按工作簿选择、撤销与审计有合成测试；文字和演示未开放 |
 | `livedoc wps install/uninstall` | 🟡 | `publish.xml` 保留原条目、幂等、备份、dry-run 有测试；不同 WPS 安装版的真实注册流程未验收 |
 | Microsoft Office Bridge（Excel / Word / PowerPoint） | 🟡 | Office.js 适配器与 sideload manifest 已提交；证书、WebView/CSP 与真实读写尚未验证 |
 | 跨平台自动化检查 | ✅ | GitHub Actions 配置为 Windows / macOS / Linux 上运行 `npm run check`、`npm test`；**不包含**真实 Office 桌面验收 |
@@ -46,7 +46,7 @@
 
 | 优先级 / 里程碑 | 目标 | 交付事项 | 完成判定（Definition of Done） |
 |---|---|---|---|
-| **P0 · v0.1.x** | **WPS 端到端可用** | 实测 Windows WPS（优先较新版和 WPS 2016）、UOS WPS；修复加载项安装和旧 WebView 兼容；增加可重复的手工验收记录 | 在真实 WPS 表格中完成 **配对 → `targets` → 读取 → 修改 → 读取核验**；断开/重连、关闭文档和 Target 过期无误写 |
+| **P0 · v0.1.x** | **WPS 端到端可用** | 实测 Windows WPS（优先较新版和 WPS 2016）、UOS WPS；修复加载项安装和旧 WebView 兼容；增加可重复的手工验收记录 | 在真实 WPS 表格中完成 **一次授权 → `targets` → 读取 → 修改 → 读取核验**；断开/重连、关闭文档和 Target 过期无误写 |
 | **P1 · v0.2.x** | **Microsoft Office 可用** | 完成可信 HTTPS 与 sideload 指引；首先闭环 Excel，再验证 Word / PowerPoint；处理 CSP 和 `Office.run/sync` 限制 | 支持的真实 Office 宿主分别给出可复现的读取/写入验收结果；不支持的宿主明确标注且安全失败 |
 | **P1 · v0.2.x** | **文档安全与正确性** | 执行前重新校验目标文档；写入授权/确认机制；完善取消与超时状态、错误分类、审计日志及敏感信息保护 | 文档切换不会静默误写；危险写操作需要明确授权；超时/断线结果呈现“未知是否完成”，不自动重放 |
 | **P2 · v0.3.x** | **安装与可维护性** | 优化跨平台安装、配置诊断、卸载与清理；兼容性矩阵；离线环境说明；版本发布流程 | 干净环境可按说明安装/卸载、重启后恢复；Windows/macOS/Linux 的支持边界清晰可测 |
@@ -76,13 +76,13 @@ Agent / terminal / shell script
            | authenticated local HTTP
      Runtime (persistent, 127.0.0.1)
        | target registry / FIFO dispatcher / timeout
-       | pairing, per-target session token
+       | WPS local grant / Office pairing, per-target session token
        | long-poll requests (host-initiated)
-       +---- WPS JS add-in pane ---> Application (WPS JS API)
+       +---- WPS Spreadsheets JS add-in ---> Application (WPS JS API)
        +---- Office task pane ----> Excel/Word/PowerPoint.run (Office.js)
 ```
 
-The browser-side bridge initiates outbound requests to localhost; the CLI does not attempt to call into a closed Office host. Every target is an **execution context**, not a permanent document ID. Only a paired, currently alive bridge can execute work.
+The browser-side bridge initiates outbound requests to localhost; the CLI does not attempt to call into a closed Office host. Every target is an **execution context**, not a permanent document ID. Only a currently alive bridge with a WPS installation grant or Microsoft Office pairing can execute work.
 
 ## Requirements
 
@@ -93,39 +93,27 @@ npm install -g @humoumou/livedocument@0.1.1
 livedoc --version
 livedoc start
 livedoc status
-livedoc pair
 ```
 
 Before the registry release, install a verified tarball with
 `npm install -g ./humoumou-livedocument-0.1.2-next.1.tgz`. For source builds and package verification see [Release and smoke testing](docs/RELEASE.md).
 
-For WPS, run `livedoc wps install --dry-run` to inspect the changes, then `livedoc wps install` and restart WPS. The installer preserves other entries and backs up any existing `publish.xml`; `livedoc wps uninstall` removes only the entries it added.
-
-Save a disposable test document first. Then open the appropriate host bridge **from within the Office application**, enter the code, and click Connect. See [WPS setup](docs/WPS.md) and [Office setup](docs/OFFICE.md). Merely opening the page in a normal browser will **not** give it WPS or Office API access.
+For **WPS Spreadsheets** on Windows or macOS, follow [WPS setup](docs/WPS.md).
+The local user runs `livedoc wps install --trust-local-agent` once; after fully reopening WPS, use `livedoc wps doctor` and `livedoc targets`.
+There is no WPS manual pairing fallback. WPS Writer and Presentation are not enrolled.
 
 ```sh
-livedoc targets
-# {"ok":true,"targets":[{"id":"...","host":"wps","kind":"spreadsheet","name":"book.xlsx", ...}]}
-
-# WPS JS API: target is obtained from livedoc targets
-livedoc exec --target TARGET_ID --code 'return Application.Selection.Address()'
-
-# File based script avoids shell escaping; uses async function body
-livedoc exec --target TARGET_ID --file ./samples/wps-selection.js
-
-# Microsoft Office / Excel.js code uses `context` instead of `Application`:
-livedoc exec --target OFFICE_TARGET_ID --code 'const r=context.workbook.getSelectedRange(); r.load("address"); await context.sync(); return r.address;'
-
-livedoc stop
+livedoc wps op --target TARGET --kind workbooks
+livedoc wps run --target TARGET --book BOOK --file ./samples/wps-selection.js
 ```
 
-Each script waits for approval in the paired task pane. Use `--stdin` to pipe a script and `--timeout 120000` to allow more time for approval (default 30 seconds, maximum 120, including queue time). Operational commands produce JSON; errors are on stderr with a nonzero exit status. Help and version use plain text. `livedoc serve` runs in the foreground for debugging; `livedoc start` starts a detached runtime.
+For **Microsoft Office** only, the [Office setup](docs/OFFICE.md) uses `livedoc pair` and in-pane script approval as before.
 
 ## Execution contract
 
-Scripts are the **body of an async function** executed inside the paired host. Use `return ...` to send a JSON-serializable result. WPS scripts receive `Application` (its native object model); Microsoft Office scripts receive `context` inside `Excel.run`, `Word.run`, or `PowerPoint.run`. Office.js reads may need `load` + `await context.sync()` before accessing properties. The Office wrapper calls `context.sync()` again on successful return. This is not a unified Office object model.
+WPS Spreadsheet scripts are synchronous JavaScript function bodies with a worksheet-scoped `Workbook` API. Choose the target and workbook explicitly; no raw WPS `Application` runs through the bridge. Microsoft Office's separate `livedoc exec` executes an async function body with Office.js `context` after in-pane approval. Use `return` for a JSON-serializable result.
 
-**Do not execute scripts from untrusted sources.** Dynamic execution is not isolated from the add-in environment. The pane requires explicit approval for every script because the bridge cannot classify reads versus writes. Approval and the 8-digit pairing code are not an execution sandbox. A timed-out script can still finish in the host; the runtime disconnects its target rather than risking overlapping subsequent writes. See [security](docs/SECURITY.md).
+Operational commands produce JSON; help and version are plain text. A timeout can leave partial writes. Inspect the target before retrying; see [security](docs/SECURITY.md).
 
 ## Implementation and known limitations
 

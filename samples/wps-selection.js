@@ -1,5 +1,2 @@
-// This file runs inside a WPS add-in (not Node), with `Application` available.
-return {
-  address: Application.Selection.Address(),
-  workbook: Application.ActiveWorkbook?.Name ?? null
-};
+// Run with livedoc wps run against the selected workbook.
+return {address: Workbook.SelectionAddress()};

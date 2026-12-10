@@ -81,12 +81,12 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
     if(origin && !allowed.includes(origin))throw fail(403,'Untrusted browser origin','BAD_ORIGIN');
     if(origin) {res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Headers','authorization, content-type');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');}
     if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
+    if(req.method==='GET'&&(['/bridge/wps.html','/bridge/wps.js'].includes(u.pathname)))
+      throw fail(410,'WPS Spreadsheets uses one-time local authorization; run livedoc wps doctor','WPS_MANUAL_PAIR_DISABLED');
     if(req.method==='GET'&&u.pathname.startsWith('/bridge/')) {
       const map={
-        '/bridge/wps.html':['./bridge/panel.html','text/html; charset=utf-8'],
         '/bridge/office.html':['./bridge/office.html','text/html; charset=utf-8'],
         '/bridge/client.js':['./bridge/client.js','text/javascript; charset=utf-8'],
-        '/bridge/wps.js':['./bridge/wps.js','text/javascript; charset=utf-8'],
         '/bridge/wps-startup.js':['./bridge/wps-startup.js','text/javascript; charset=utf-8'],
         '/bridge/wps-local.js':['./bridge/wps-local.js','text/javascript; charset=utf-8'],
         '/bridge/workbook-ops.js':['./bridge/workbook-ops.js','text/javascript; charset=utf-8'],
@@ -102,8 +102,9 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
     if(req.method==='GET'&&u.pathname.startsWith('/wps-addon/')) {
       const map={'/wps-addon/':'../adapters/wps/index.html','/wps-addon/ribbon.xml':'../adapters/wps/ribbon.xml','/wps-addon/main.js':'../adapters/wps/main.js','/wps-addon/index.html':'../adapters/wps/index.html'};
       const local=/^\/wps-addon\/local\/([a-f0-9]{64})\/(.*)$/.exec(u.pathname);
-      if(local&&!await hasLocalTrust(env,local[1]))throw fail(404,'Not found','NOT_FOUND');
-      const asset=local?'/wps-addon/'+local[2]:u.pathname;
+      if(!local)throw fail(410,'WPS Spreadsheets uses one-time local authorization; run livedoc wps doctor','WPS_MANUAL_PAIR_DISABLED');
+      if(!await hasLocalTrust(env,local[1]))throw fail(404,'Not found','NOT_FOUND');
+      const asset='/wps-addon/'+local[2];
       if(!Object.hasOwn(map,asset))throw fail(404,'Not found','NOT_FOUND');
       const content=await readFile(new URL(map[asset],import.meta.url));
       res.writeHead(200,{'Content-Type':asset.endsWith('.xml')?'application/xml':(asset.endsWith('.html')||asset.endsWith('/'))?'text/html; charset=utf-8':'text/javascript','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});res.end(content);return;
@@ -112,11 +113,13 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
     if(req.method==='POST'&&u.pathname==='/v1/stop') {auth(req,cliToken);respond(res,200,{ok:true});setImmediate(()=>stop());return;}
     if(req.method==='POST'&&u.pathname==='/v1/pair-code') {auth(req,cliToken);const code=String(randomInt(10_000_000,100_000_000));codes.set(code,Date.now()+PAIR_TTL);respond(res,200,{ok:true,code,expiresInSeconds:120});return;}
     if(req.method==='POST'&&u.pathname==='/v1/pair') {
-      const data=await body(req);const who=req.socket.remoteAddress||'local';
+      const data=await body(req);
+      if(data.host==='wps')throw fail(403,'WPS manual pairing is disabled; run livedoc wps doctor','WPS_MANUAL_PAIR_DISABLED');
+      const who=req.socket.remoteAddress||'local';
       const a=attempts.get(who)||{count:0,since:Date.now()};if(Date.now()-a.since>60_000){a.count=0;a.since=Date.now();}
       a.count++;attempts.set(who,a);if(a.count>10)throw fail(429,'Too many pairing attempts','RATE_LIMIT');
       if(typeof data.code!=='string'||(codes.get(data.code)||0)<Date.now())throw fail(403,'Invalid or expired pairing code','BAD_PAIR_CODE');
-      const hostType=validateText(data.host,20,'host');if(!['wps','office'].includes(hostType))throw fail(400,'Unknown host','VALIDATION');
+      const hostType=validateText(data.host,20,'host');if(hostType!=='office')throw fail(400,'Unknown host','VALIDATION');
       const kind=validateText(data.kind,32,'kind');if(!['spreadsheet','document','presentation'].includes(kind))throw fail(400,'Unknown document kind','VALIDATION');
       codes.delete(data.code);
       const id=rand(8),bridgeToken=rand(32);

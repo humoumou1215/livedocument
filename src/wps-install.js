@@ -2,8 +2,10 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
-const PLUGINS=[['LiveDocumentWriter','wps'],['LiveDocumentSheet','et'],['LiveDocumentSlide','wpp']];
-const RESERVED=/^LiveDocument(?:Writer|Sheet|Slide)$/;
+const MANAGED=new Map([['LiveDocumentWriter','wps'],['LiveDocumentSheet','et'],['LiveDocumentSlide','wpp']]);
+const SHEET='LiveDocumentSheet';
+const WPS_ADDON_PATH=/^\/wps-addon\/local\/(?:[a-f0-9]{64}|INSTALL_KEY_REDACTED)\/$/;
+export const supportedWpsPlatform=platform=>platform==='win32'||platform==='darwin';
 export function wpsAddonDirectory(platform=process.platform,env=process.env,home=os.homedir()){
   if(env.LIVEDOC_WPS_ADDONS_DIR)return path.resolve(env.LIVEDOC_WPS_ADDONS_DIR);
   if(platform==='win32')return path.join(env.APPDATA||path.join(home,'AppData','Roaming'),'kingsoft','wps','jsaddons');
@@ -11,49 +13,60 @@ export function wpsAddonDirectory(platform=process.platform,env=process.env,home
   return path.join(home,'.local','share','Kingsoft','wps','jsaddons');
 }
 function xmlEscape(s){return s.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');}
+function attribute(element,key){
+  for(const [,name,,value] of element.matchAll(/\s+([\w:-]+)\s*=\s*(["'])(.*?)\2/gs)){
+    if(name.toLowerCase()===key)return value;
+  }
+}
+function sheetEntry(url){return `  <jspluginonline name="${SHEET}" type="et" url="${url}" enable="true"/>`;}
 export function updateWpsPublishXml(existing,baseUrl,action='install'){
   if(!['install','uninstall'].includes(action))throw Error('Invalid action');
   const original=existing?.trim()||'<?xml version="1.0" encoding="UTF-8"?>\n<jsplugins>\n</jsplugins>';
   if((original.match(/<jsplugins(?:\s[^>]*)?>/gi)||[]).length!==1 || (original.match(/<\/jsplugins>/gi)||[]).length!==1)throw Error('Unrecognized publish.xml: must have exactly one jsplugins root; no file changed');
-  const pattern=/<jspluginonline\b[^>]*\/\s*>/gi;
+  // Do not treat examples in comments or unrelated registrations as ours.
+  const pattern=/<!--[\s\S]*?-->|<jspluginonline\s+(?:"[^"]*"|'[^']*'|[^"'<>])*\/\s*>/gi;
   let filtered=original.replace(pattern,element=>{
-    const m=element.match(/\bname\s*=\s*["']([^"']+)["']/i);
-    return m&&RESERVED.test(m[1])?'':element;
+    if(element.startsWith('<!--'))return element;
+    const name=attribute(element,'name'),type=attribute(element,'type');
+    return MANAGED.get(name)===type&&MANAGED.has(name)?'':element;
   });
   let addition='';
   if(action==='install'){
     const u=new URL(baseUrl);
-    if(!['http:','https:'].includes(u.protocol)||!['127.0.0.1','localhost'].includes(u.hostname))throw Error('Only local HTTP(S) WPS add-in URLs are supported');
-    if(!u.pathname.endsWith('/'))throw Error('WPS add-in URL must end with /');
-    const manual = /^\/wps-addon\/local\//.test(u.pathname)?new URL('/wps-addon/',u):u;
-    addition='\n'+PLUGINS.map(([name,type])=>`  <jspluginonline name="${name}" type="${type}" url="${xmlEscape((type==='et'?u:manual).href)}" enable="true"/>`).join('\n')+'\n';
+    if(!['http:','https:'].includes(u.protocol)||u.hostname!=='127.0.0.1'||u.username||u.password||u.search||u.hash)
+      throw Error('Only local HTTP(S) WPS add-in URLs are supported');
+    if(!WPS_ADDON_PATH.test(u.pathname))throw Error('Use a trusted WPS spreadsheet add-in URL');
+    addition='\n'+sheetEntry(xmlEscape(u.href))+'\n';
   }
   filtered=filtered.replace(/\s*<\/jsplugins>/i,`${addition}</jsplugins>`);
   return filtered.endsWith('\n')?filtered:filtered+'\n';
 }
-export async function writeWpsPublish({action='install',baseUrl='http://127.0.0.1:18765/wps-addon/',directory=wpsAddonDirectory(),dryRun=false}={}){
+export async function writeWpsPublish({action='install',baseUrl,directory=wpsAddonDirectory(),dryRun=false}={}){
   const file=path.join(directory,'publish.xml');let current=null;
-  try{current=await fs.readFile(file,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
+  let originalBytes;
+  try{originalBytes=await fs.readFile(file);current=originalBytes.toString('utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
   if(action==='uninstall' && current===null)return {file,changed:false,reason:'No publish.xml exists'};
   const next=updateWpsPublishXml(current,baseUrl,action);
   if(next===current)return {file,changed:false};
-  if(dryRun)return {file,changed:true,preview:next};
+  if(dryRun)return {file,changed:true,preview:action==='install'?
+    '<jsplugins>\n'+sheetEntry('[redacted]')+'\n</jsplugins>\n':'<jsplugins>\n</jsplugins>\n'};
+  if(action==='install'&&new URL(baseUrl).pathname.includes('INSTALL_KEY_REDACTED'))throw Error('Explicit WPS authorization is required');
   await fs.mkdir(directory,{recursive:true});
   let backup=null;
   if(current!==null){
     backup=path.join(directory,`publish.xml.livedoc-backup-${Date.now()}`);
-    await fs.copyFile(file,backup,fs.constants.COPYFILE_EXCL);
+    await fs.writeFile(backup,originalBytes,{flag:'wx',mode:0o600});
   }
   const tmp=path.join(directory,`publish.xml.livedoc-${process.pid}-${Date.now()}.tmp`);
-  try{await fs.writeFile(tmp,next,{encoding:'utf8',flag:'wx'});await fs.rename(tmp,file);}
+  try{await fs.writeFile(tmp,next,{encoding:'utf8',flag:'wx',mode:0o600});await fs.rename(tmp,file);}
   catch(e){await fs.rm(tmp,{force:true}).catch(()=>{});throw e;}
   return {file,backup,changed:true,action};
 }
 
 export function hasLocalSheetRegistration(xml,port,key,https=false) {
-  return Boolean(xml?.match(/<jspluginonline\b[^>]*\/\s*>/gi)?.some(element=>{
-    const attr=name=>element.match(new RegExp('\\s'+name+'\\s*=\\s*["\']([^"\']+)["\']','i'))?.[1];
-    if(attr('name')!=='LiveDocumentSheet'||attr('type')!=='et'||attr('enable')!=='true')return false;
+  return Boolean(xml?.replace(/<!--[\s\S]*?-->/g,'').match(/<jspluginonline\s+(?:"[^"]*"|'[^']*'|[^"'<>])*\/\s*>/gi)?.some(element=>{
+    const attr=name=>attribute(element,name);
+    if(attr('name')!==SHEET||attr('type')!=='et'||attr('enable')!=='true')return false;
     try{
       const url=new URL(attr('url'));
       return url.protocol===(https?'https:':'http:')&&url.hostname==='127.0.0.1'&&

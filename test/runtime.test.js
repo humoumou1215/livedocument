@@ -6,7 +6,6 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createRuntime} from '../src/runtime.js';
-import {wpsMetadata,wpsExecute} from '../src/bridge/wps.js';
 import {officeMetadata,officeExecute} from '../src/bridge/office.js';
 
 async function fixture(t) {
@@ -20,7 +19,7 @@ async function fixture(t) {
     const result=r.status===204?null:await r.json();return {status:r.status,data:result};
   };
   t.after(async()=>{await runtime.stop();await rm(dir,{recursive:true,force:true});});
-  const pair=async(host='wps',kind='spreadsheet')=>{
+  const pair=async(host='office',kind='spreadsheet')=>{
     const c=await req('/v1/pair-code',{});
     assert.equal(c.status,200);
     const p=await req('/v1/pair',{code:c.data.code,host,kind,name:'example.xlsx'},null);
@@ -33,10 +32,15 @@ test('unauthorized access, CSRF origin and pairing validation',async t=>{
   const {req}=await fixture(t);
   assert.equal((await req('/v1/targets',undefined,'bad')).status,401);
   assert.equal((await req('/v1/status',undefined,undefined,{Origin:'https://evil.example'})).status,403);
-  assert.equal((await req('/v1/pair',{code:'00000000',host:'wps',kind:'spreadsheet'},null)).status,403);
+  assert.equal((await req('/v1/pair',{code:'00000000',host:'office',kind:'spreadsheet'},null)).status,403);
   const code=(await req('/v1/pair-code',{})).data.code;
-  assert.equal((await req('/v1/pair',{code,host:'wps',kind:'spreadsheet',name:'doc'},null)).status,200);
-  assert.equal((await req('/v1/pair',{code,host:'wps',kind:'spreadsheet',name:'doc'},null)).status,403);
+  for(let i=0;i<11;i++){
+    const staleWps=await req('/v1/pair',{code,host:'wps',kind:'spreadsheet'},null);
+    assert.equal(staleWps.status,403);
+    assert.equal(staleWps.data.error.code,'WPS_MANUAL_PAIR_DISABLED');
+  }
+  assert.equal((await req('/v1/pair',{code,host:'office',kind:'spreadsheet',name:'doc'},null)).status,200);
+  assert.equal((await req('/v1/pair',{code,host:'office',kind:'spreadsheet',name:'doc'},null)).status,403);
   assert.equal((await req('/v1/bridge/next',{targetId:'not-valid'},'bogus')).status,401);
 });
 
@@ -82,14 +86,6 @@ test('timed out execution disconnects target instead of dispatching overlap',asy
   assert.equal((await req('/v1/targets')).data.targets.length,0);
 });
 
-test('WPS adapter executes against native object',async()=>{
-  const app={ActiveWorkbook:{Name:'data.xlsx'},Selection:{Address:'A1'}};
-  assert.deepEqual(wpsMetadata(app),{host:'wps',kind:'spreadsheet',name:'data.xlsx'});
-  assert.equal(await wpsExecute(app,'return Application.Selection.Address'),'A1');
-  await wpsExecute(app,"Application.Selection.Address='B2'");assert.equal(app.Selection.Address,'B2');
-  await assert.rejects(wpsExecute(app,'throw Error("failure")'),/failure/);
-});
-
 test('Office adapter passes native request context and syncs',async()=>{
   const ctx={syncCount:0,async sync(){this.syncCount++;},workbook:{selected:9}};
   const excel={run:async fn=>fn(ctx)};
@@ -125,16 +121,16 @@ import {readFile} from 'node:fs/promises';
 test('WPS installer is additive, idempotent, reversible, and backs up publish.xml',async t=>{
   const dir=await mkdtemp(path.join(os.tmpdir(),'livedoc-wps-test-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
-  const url='http://127.0.0.1:18765/wps-addon/';
+  const url='http://127.0.0.1:18765/wps-addon/local/'+'a'.repeat(64)+'/';
   const original='<?xml version="1.0"?><jsplugins><jspluginonline name="Another" type="et" url="https://example.com/"/></jsplugins>';
   await (await import('node:fs/promises')).writeFile(path.join(dir,'publish.xml'),original);
   const dry=await writeWpsPublish({directory:dir,baseUrl:url,dryRun:true});
-  assert.equal(dry.changed,true);assert.match(dry.preview,/Another/);
-  assert.match(dry.preview,/LiveDocumentWriter/);assert.equal(await readFile(path.join(dir,'publish.xml'),'utf8'),original);
+  assert.equal(dry.changed,true);assert.doesNotMatch(dry.preview,/Another|a{64}/);
+  assert.match(dry.preview,/LiveDocumentSheet/);assert.equal(await readFile(path.join(dir,'publish.xml'),'utf8'),original);
   const installed=await writeWpsPublish({directory:dir,baseUrl:url});
   assert.ok(installed.backup);assert.equal(await readFile(installed.backup,'utf8'),original);
   const once=await readFile(installed.file,'utf8');
-  assert.equal((once.match(/LiveDocument/g)||[]).length,3);
+  assert.equal((once.match(/LiveDocument/g)||[]).length,1);
   const twice=await writeWpsPublish({directory:dir,baseUrl:url});
   assert.equal(twice.changed,false);
   await writeWpsPublish({directory:dir,baseUrl:url,action:'uninstall'});
