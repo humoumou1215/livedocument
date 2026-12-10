@@ -11,3 +11,7 @@ If the ribbon does not appear, use the WPS add-in debugger and verify the main.j
 Official documentation:
 - https://open.wps.cn/documents/app-integration-dev/wps365/client/wpsoffice/wps-integration-mode/wps-addin-development/wps-addin-development-instructions
 - https://open.wps.cn/documents/app-integration-dev/wps365/client/wpsoffice/jsapi/addin-api/Application/obj
+
+## Interpreting install dry-run output
+
+`registration.status` distinguishes `missing`, `needs-update`, and `up-to-date` for managed entries; `registration.entries` shows the per-entry status and changed attribute names. The existing `changed` flag still reports byte-level differences, including formatting. Dry-run does not write XML. The optional `preview` shows managed entries only, redacts all URLs, and is not installable XML.
