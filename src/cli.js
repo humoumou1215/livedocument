@@ -13,6 +13,9 @@ const {version} = JSON.parse(await fs.readFile(new URL('../package.json', import
 
 const usage=`Live Document CLI (Node.js 20+)
 Usage:
+  livedoc help                  Show CLI commands
+  livedoc skill                 Print the bundled instructions for an Agent
+  livedoc wps help              Show WPS setup and operation commands
   livedoc --version             Print package version
   livedoc start                 Start local runtime in background
   livedoc serve                 Run runtime in foreground
@@ -35,6 +38,27 @@ Usage:
 Config: LIVEDOC_PORT (default 18765), LIVEDOC_HOME, LIVEDOC_TLS_CERT and LIVEDOC_TLS_KEY.
 Output: JSON on stdout; errors on stderr. Code is executed in the paired host, not in Node.
 `;
+const wpsUsage=`WPS commands:
+  livedoc wps install --dry-run
+  livedoc wps install [--trust-local-agent]
+  livedoc wps uninstall
+  livedoc wps revoke
+  livedoc wps logs
+  livedoc wps op --help
+
+`+ 'The trust flag is for a one-time decision by the Windows user. It enables\n'+
+  'bounded operations on all open WPS workbooks without manual pairing.\n';
+const operationUsage=`WPS workbook operations (use local-wps target from livedoc targets):
+  livedoc wps op --target ID --kind workbooks
+  livedoc wps op --target ID --kind sheets --book BOOK
+  livedoc wps op --target ID --kind selection --book BOOK
+  livedoc wps op --target ID --kind read --book BOOK --sheet NAME --range A1:B2
+  livedoc wps op --target ID --kind write --book BOOK --sheet NAME --range A1:B2 --values-file FILE
+
+BOOK comes from workbooks. Selection requires that workbook to be active.
+FILE contains a rectangular 2D JSON array matching the range. Only literal
+values are accepted. Use livedoc skill for the Agent workflow.
+`;
 const option=(args,key)=>{const i=args.indexOf(key);return i>=0?args[i+1]:undefined;};
 async function readStdin(){let s='';for await(const c of process.stdin){s+=c;if(s.length>128*1024)throw Error('Input too large');}return s;}
 async function connect(path,method='GET',data) {
@@ -45,6 +69,7 @@ async function connect(path,method='GET',data) {
 async function main(){
   const [cmd,...args]=process.argv.slice(2);
   if(!cmd||['help','-h','--help'].includes(cmd)){process.stdout.write(usage);return;}
+  if(cmd==='skill'){process.stdout.write(await fs.readFile(new URL('../skills/livedocument/SKILL.md',import.meta.url),'utf8'));return;}
   if(cmd==='--version'||cmd==='-v'){console.log(version);return;}
   if(cmd==='serve') {
     const cert=process.env.LIVEDOC_TLS_CERT,key=process.env.LIVEDOC_TLS_KEY;
@@ -61,7 +86,10 @@ async function main(){
     throw Error('Runtime did not start; run `livedoc serve` to inspect the error');
   }
   if(cmd==='wps') {
-    const action=args[0],dryRun=args.includes('--dry-run'),grant=args.includes('--trust-local-agent');
+    const action=args[0];
+    if(!action||['help','-h','--help'].includes(action)){process.stdout.write(wpsUsage);return;}
+    if(action==='op'&&['help','-h','--help'].includes(args[1])){process.stdout.write(operationUsage);return;}
+    const dryRun=args.includes('--dry-run'),grant=args.includes('--trust-local-agent');
     if(action==='logs'){console.log(JSON.stringify({ok:true,path:auditPath(process.env)}));return;}
     if(action==='revoke'){await setLocalTrust(false);console.log(JSON.stringify({ok:true,revoked:true}));return;}
     if(action==='op'){

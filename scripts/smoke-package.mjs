@@ -29,6 +29,13 @@ try {
   assert.ok(pack.files.every(f=>!/(^|\/)(\.git|\.github|node_modules|test|\.npmrc)(\/|$)/.test(f.path)));
   await npm(['install','--offline','--ignore-scripts','--no-audit','--no-fund','--prefix',project,path.join(root,pack.filename)],project);
   assert.equal((await cli('--version')).stdout.trim(),pack.version);
+  assert.match((await cli('help')).stdout,/livedoc skill/);
+  assert.match((await cli('wps','help')).stdout,/--trust-local-agent/);
+  assert.match((await cli('wps','op','--help')).stdout,/--values-file FILE/);
+  const skillPath=path.join(project,'node_modules',...pack.name.split('/'),'skills','livedocument','SKILL.md');
+  const installedSkill=await readFile(skillPath,'utf8');
+  assert.match(installedSkill,/^---\r?\nname: livedocument\r?\ndescription:/);
+  assert.equal((await cli('skill')).stdout,installedSkill);
   const state=await json('start');started=true;
   assert.equal(state.version,pack.version);
   assert.equal((await json('status')).port,state.port);

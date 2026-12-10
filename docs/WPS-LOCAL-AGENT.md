@@ -20,6 +20,8 @@ Agent 应告诉用户在 WPS 表格里打开它。安装授权适用于本机 Wi
 
 ## Agent 调用
 
+`livedoc skill` 会输出随包安装的 Skill；`livedoc wps op --help` 显示当前版本支持的参数。
+
 ```cmd
 livedoc targets
 livedoc wps op --target TARGET --kind workbooks
