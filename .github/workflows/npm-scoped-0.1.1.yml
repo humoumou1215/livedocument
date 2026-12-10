@@ -1,0 +1,86 @@
+name: Publish scoped livedocument 0.1.1
+on:
+  push:
+    branches: [release/npm-scoped-0.1.1]
+    paths: [.github/workflows/npm-scoped-0.1.1.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: livedocument-npm-first-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'humoumou1215/livedocument' && github.ref == 'refs/heads/release/npm-scoped-0.1.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6ea406d93e15ecffb60cc32fa4d9fe2d6088a0f6
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: Test and retain exact tarball
+        run: |
+          node -e 'const p=require("./package.json"); if (p.name!=="@humoumou/livedocument" || p.version!=="0.1.1" || p.private) process.exit(1)'
+          npm run check
+          npm test
+          npm run test:package
+          mkdir -p "$RUNNER_TEMP/release"
+          git rev-parse HEAD > "$RUNNER_TEMP/release/commit.txt"
+          npm pack --json --pack-destination "$RUNNER_TEMP/release" > "$RUNNER_TEMP/release/pack.json"
+          cd "$RUNNER_TEMP/release"
+          node -e 'const [p]=require("./pack.json"); const b=require("node:fs").readFileSync("humoumou-livedocument-0.1.1.tgz"); const h="sha512-"+require("node:crypto").createHash("sha512").update(b).digest("base64"); if (p.integrity!==h) process.exit(1); console.log(h)' | tee integrity.txt
+          prefix=$(mktemp -d)
+          npm install --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund "$PWD/humoumou-livedocument-0.1.1.tgz"
+          test "$("$prefix/node_modules/.bin/livedoc" --version)" = '0.1.1'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: livedocument-0.1.1-tested-tarball
+          path: |
+            ${{ runner.temp }}/release/humoumou-livedocument-0.1.1.tgz
+            ${{ runner.temp }}/release/pack.json
+            ${{ runner.temp }}/release/integrity.txt
+            ${{ runner.temp }}/release/commit.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify name and publish exactly once
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_DIRECT_PUBLISH_TOKEN }}
+        run: |
+          publish_code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' https://registry.npmjs.org/@humoumou%2flivedocument)
+          if [ "$publish_code" != 404 ]; then
+            echo "::error::Expected an absent package (404); registry returned $publish_code. Stopping without publishing."
+            exit 1
+          fi
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::Waiting for the NPM_DIRECT_PUBLISH_TOKEN environment secret."
+            exit 1
+          fi
+          test "$(npm whoami --registry https://registry.npmjs.org)" = humoumou
+          npm publish "$RUNNER_TEMP/release/humoumou-livedocument-0.1.1.tgz" --registry https://registry.npmjs.org --access public --tag latest
+      - name: Verify downloaded tarball and clean npm installation
+        run: |
+          unset NODE_AUTH_TOKEN
+          export NPM_CONFIG_USERCONFIG=/dev/null
+          export npm_config_cache=$(mktemp -d)
+          cd "$RUNNER_TEMP/release"
+          for attempt in 1 2 3 4 5; do
+            if npm view @humoumou/livedocument@0.1.1 dist --json --registry https://registry.npmjs.org > registry.json && [ -s registry.json ]; then
+              break
+            fi
+            sleep 5
+          done
+          node -e 'const d=require("./registry.json"); const expected=require("node:fs").readFileSync("integrity.txt","utf8").trim(); if (d.integrity!==expected || d.tarball!=="https://registry.npmjs.org/@humoumou/livedocument/-/livedocument-0.1.1.tgz") process.exit(1)'
+          curl -fsS --max-time 30 https://registry.npmjs.org/@humoumou/livedocument/-/livedocument-0.1.1.tgz -o registry.tgz
+          cmp humoumou-livedocument-0.1.1.tgz registry.tgz
+          prefix=$(mktemp -d)
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --registry https://registry.npmjs.org @humoumou/livedocument@0.1.1
+          test "$("$prefix/node_modules/.bin/livedoc" --version)" = '0.1.1'
