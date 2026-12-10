@@ -24,8 +24,8 @@ export async function runApprovedJob(job,{verify,approve,execute,signal,now=Date
   return execute(job.code,check);
 }
 
-export async function startBridge({code,metadata,execute,onStatus=()=>{},signal}){
-  const paired=await request('/v1/pair',{code,...metadata},undefined,signal);
+export async function startBridge({endpoint='/v1/pair',code,metadata,execute,onStatus=()=>{},signal}){
+  const paired=await request(endpoint,{code,...metadata},undefined,signal);
   const targetId=paired.targetId,token=paired.bridgeToken;
   onStatus(`Connected: ${metadata.name} (${targetId})`);
   const payload={targetId};
@@ -44,6 +44,7 @@ export async function startBridge({code,metadata,execute,onStatus=()=>{},signal}
       const value=await execute(job);
       // JSON round trip detects unserializable native host proxies and BigInt.
       const json=JSON.stringify(value===undefined?null:value);
+      if(typeof json!=='string')throw Error('Script did not return a JSON-serializable value');
       if(json.length>900_000)throw Error('Result exceeds 900 KB bridge limit');
       result={targetId,id:job.id,ok:true,result:JSON.parse(json)};
     }catch(e){result={targetId,id:job.id,ok:false,error:e?.message||String(e)};}

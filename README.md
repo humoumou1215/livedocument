@@ -4,6 +4,10 @@
 
 > **Status: v0.1.1 engineering preview.** CLI, HTTP runtime, pairing, routing, mock WPS and mock Office.js execution have automated tests. **Real WPS and Microsoft Office installation / live editing have not been verified on actual desktop hosts.** This is not a production-ready Office add-in or general-purpose JavaScript sandbox.
 
+## Windows WPS 表格：Agent 一次授权
+
+0.1.2 工程预览新增一次安装授权、WPS 表格脚本和连接诊断，不改变 npm 的稳定版。真实 Windows WPS 后台启动待实机验收。见 [一句话开始、安装和排查](docs/WPS-LOCAL-AGENT.md)。
+
 ## Development status / 开发进度
 
 > **Last updated: 2026-12-03 · Current version: v0.1.1 · Stage: engineering preview (not production-ready).**
@@ -104,7 +108,7 @@ livedoc targets
 # {"ok":true,"targets":[{"id":"...","host":"wps","kind":"spreadsheet","name":"book.xlsx", ...}]}
 
 # WPS JS API: target is obtained from livedoc targets
-livedoc exec --target TARGET_ID --code 'return Application.Selection.Address'
+livedoc exec --target TARGET_ID --code 'return Application.Selection.Address()'
 
 # File based script avoids shell escaping; uses async function body
 livedoc exec --target TARGET_ID --file ./samples/wps-selection.js
