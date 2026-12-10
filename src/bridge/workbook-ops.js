@@ -1,6 +1,7 @@
-const kinds = new Set(['workbooks','sheets','selection','read','write']);
+const kinds = new Set(['workbooks','sheets','selection','read','write','format','read-format']);
 const allowed = {
   workbooks:['kind'], sheets:['kind','book'], selection:['kind','book'],
+  format:['kind','book','sheet','range','format'], 'read-format':['kind','book','sheet','range'],
   read:['kind','book','sheet','range'], write:['kind','book','sheet','range','values'],
 };
 export function validateOperation(op) {
@@ -18,6 +19,8 @@ export function validateOperation(op) {
   const cols=col(match[3]||match[1])-col(match[1])+1;
   if(rows<1||cols<1||Number(match[4]||match[2])>1048576||col(match[3]||match[1])>16384||rows*cols>5000)
     throw Error('Range is outside limits (maximum 5000 cells)');
+  if(op.kind==='format'&&!['General','0','0.00','#,##0','#,##0.00','0%','0.00%','yyyy-mm-dd','@'].includes(op.format))
+    throw Error('Unsupported number format');
   if(op.kind==='write'&&(!Array.isArray(op.values)||op.values.length!==rows||
     op.values.some(r=>!Array.isArray(r)||r.length!==cols||r.some(v=>!validValue(v)))))
     throw Error('Write requires a matching 2D matrix of literal values; formulas are not allowed');
@@ -60,7 +63,9 @@ export function makeWorkbookOperations(app) {
     if (sheet.Name!==op.sheet) throw Error('Worksheet does not match the requested name');
     const range=sheet.Range(op.range);
     if(op.kind==='read')return range.Value2;
+    if(op.kind==='read-format')return range.NumberFormat;
     if(book.ReadOnly||sheet.ProtectContents)throw Error('Workbook or worksheet is not writable');
+    if(op.kind==='format'){range.NumberFormat=op.format;return {range:op.range};}
     range.Value2=op.values.length===1&&op.values[0].length===1?op.values[0][0]:op.values;
     return {range:op.range,cells:op.values.length*op.values[0].length};
   };

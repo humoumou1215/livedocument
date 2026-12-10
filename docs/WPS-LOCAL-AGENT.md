@@ -1,52 +1,65 @@
-# Windows WPS 表格：安装时一次授权
+# Windows WPS 表格：一次安装授权，之后直接协作
 
-0.1.2 工程预览。真实 Windows WPS 加载项后台启动和多工作簿 API 尚待实机测试。
-普通 `livedoc wps install` 不会开启这项授权。
+这是 npm `next` 渠道的工程预览。跨平台 CI 使用模拟 WPS；
+真实 Windows WPS 后台启动和原生工作簿对象仍需实机验收。不要先在生产文件上试。
 
-## 仅首次安装
+## 从一句话开始
 
-由 Windows 用户在确认信任本机 Agent 后执行：
+在**能在 Windows 本机运行终端**的 Agent 中，发这句话：
+
+> 用 @humoumou/livedocument 预览版帮我把 WPS 里打开的「试验.xlsx」中
+> Sheet1 的 A1:A3 求和写进 B1，并读回确认。没有工具就从 npm 安装，
+> 用 livedoc skill 了解用法；缺 WPS 授权时告诉我怎么做。
+
+Agent 可检查 Node、安装 CLI、启动 runtime、读取 Skill、识别工作簿和执行；
+用户只需在首次安装时决定是否信任，以及打开所需文件。不把文档上传到 npm，
+也不用把工作簿配对给 Agent。普通网页聊天窗口若无法调用 Windows 终端，
+即使用户本机装了 CLI，也不能直接用它。
+
+## 安装和使用
+
+以下命令分别运行。只有用户本人运行安装授权命令。
 
 ```cmd
+npm install -g @humoumou/livedocument@next --registry=https://registry.npmjs.org
+livedoc --version
+livedoc skill
 livedoc start
+livedoc wps doctor
 livedoc wps install --trust-local-agent
 ```
 
-完全退出并重启 WPS。仅打开普通浏览器页面不会启动 WPS；文件未打开时，
-Agent 应告诉用户在 WPS 表格里打开它。安装授权适用于本机 Windows 用户下
-**所有已打开的 WPS 工作簿**（包含后来打开的工作簿），没有配对码、逐文档
-确认或逐操作审批。这个授权不会将任何程序连接到互联网，也不启用远程访问。
-普通任务不需要打开 “Connect CLI” 面板。换版本后请先停止旧 runtime，再启动新版本。
-
-## Agent 调用
-
-`livedoc skill` 会输出随包安装的 Skill；`livedoc wps op --help` 显示当前版本支持的参数。
+首次安装后，完全退出并重启 WPS 表格（如果运行时的端口更改也需要更新注册）。
+这个授权覆盖本机该账号下所有已打开和后来打开的 WPS 工作簿，
+但单次脚本必须指定一个工作簿，不需要逐文件或逐操作审批。
 
 ```cmd
-livedoc targets
+livedoc wps doctor
 livedoc wps op --target TARGET --kind workbooks
-livedoc wps op --target TARGET --kind sheets --book BOOK
-livedoc wps op --target TARGET --kind read --book BOOK --sheet Sheet1 --range A1:B2
-livedoc wps op --target TARGET --kind write --book BOOK --sheet Sheet1 --range B2 --values-file values.json
-livedoc wps op --target TARGET --kind read --book BOOK --sheet Sheet1 --range B2
-livedoc wps logs
+livedoc wps run --target TARGET --book BOOK --file script.js
 ```
 
-`TARGET` 取自 `targets` 中 `mode: local-wps` 的实例，`BOOK` 取自
-`workbooks`。同名工作簿也不要靠名称猜。若目标消失或句柄过期，重新查询；
-不要把旧 ID 用到其他目标。示例 `values.json` 内容为 `[[123]]`。
-读写指定区域，不改变当前选区；`selection` 只支持活动工作簿。
-每次最多 5,000 个单元格。允许数值、布尔值和普通文本；不允许公式、清空、
-删除、打开新文件、另存、保存、关闭、运行任意脚本，或访问 Writer／PPT。
-旧的 `exec` 不接受 `local-wps` 实例；需要使用 `exec` 的旧用户仍可手动配对审批。
+TARGET 来自 doctor，BOOK 来自该目标的工作簿列表。脚本写法见 `livedoc skill`；
+`livedoc wps run --help` 显示参数。脚本在 CLI 中的隔离 JavaScript 引擎执行，
+只通过经过校验的桥接调用所选工作簿，不把代码交给 WPS 加载项求值。
+本版支持获取工作表名、选区地址、区域值和基本数字格式；没有开放全部原生 API。
+支持的数字格式是 `General`、`0`、`0.00`、`#,##0`、`#,##0.00`、`0%`、
+`0.00%`、`yyyy-mm-dd` 和 `@`。每个区域最多 5,000 单元格，单脚本最多
+64 次操作（不含启动时的工作簿核验）。不支持打开、保存或关闭文件，也不写入公式。
 
-## 审计和撤销
+## 异常排查
 
-`livedoc wps logs` 返回审计文件路径。JSONL 记录调用时间、会话、工作簿 ID、
-工作表、区域、动作和结果状态，工作簿清单调用也记录文件名和 ID 的对应。
-不记录单元格数据、令牌或脚本。审计文件属于本机用户，并不是防篡改存储。
-日志在发出调用前不可写时，操作拒绝；超时或无法记录结果时不要自动重试写入。
-同一个 Windows 账号下能读本地 Runtime 状态的程序都属于同一信任边界。
+| 现象 | 下一步 |
+| --- | --- |
+| npm 装完但找不到 `livedoc` | 重新打开终端，运行 `where livedoc` 和 `npm prefix -g` 检查 PATH；不要粘贴两条命令到同一行。 |
+| 运行时无法连接或版本旧 | 运行 `livedoc wps doctor`。必要时停止旧版本再启动。启动不了用 `livedoc serve` 查看端口或权限错误。 |
+| 已授权但没有 WPS 目标 | 打开 WPS **表格**，彻底退出再启动，期间保持 runtime 运行；查看 [WPS 加载项可用性](https://open.wps.cn/documents/app-integration-dev/wps365/client/wpsoffice/jsapi/addin-api/wps-addin-availability)。doctor 不能证明当前 WPS 版本支持加载项。 |
+| 找不到文件、同名文件、工作簿 ID 失效 | 重新列出工作簿，找不到时请用户打开。同名时请用户确认，不能退回当前活动窗口。若没有任何工作簿变动但 ID 一直变化，记下 WPS 版本并报告。 |
+| 工作表保护、API 不可用 | 查准确的工作表名和保护状态；不自动解除保护或改走手动脚本。 |
+| 超时、连接断开、脚本失败或审计结果写失败 | 可能有部分改动；先查看目标和数据，再决定是否需要重做。不要把一次脚本当作事务。 |
 
-`livedoc wps revoke` 撤销授权，`livedoc wps uninstall` 同时撤销并移除加载项注册。
-撤销不回滚已执行的写入，也不能保证中止已经发到 WPS 的操作。
+`livedoc wps logs` 返回 JSONL 审计文件路径。记录时间、目标、工作簿 ID、
+涉及范围、脚本 SHA-256 和结果状态，不记录代码、数据或凭据。不保证防篡改。
+`livedoc wps revoke` 立即撤销授权；`livedoc wps uninstall` 还会移除注册。
+撤销不能回滚已执行的写入，也不能保证中断已经送入 WPS 的调用。同一个 Windows
+账号下能读本地 Runtime 状态的程序属于同一信任边界。

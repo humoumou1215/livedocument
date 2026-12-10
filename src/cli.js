@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createRuntime} from './runtime.js';
+import {wpsDoctor} from './wps-doctor.js';
 import {loadState, DEFAULT_PORT} from './settings.js';
 import {writeWpsPublish} from './wps-install.js';
 
-import {setLocalTrust,localTrustKey,auditPath} from './local-trust.js';
+import {setLocalTrust,localTrustKey,auditPath,audit} from './local-trust.js';
 import {validateOperation} from './bridge/workbook-ops.js';
 
 const {version} = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -29,6 +31,8 @@ Usage:
   livedoc wps revoke            Disable the one-time WPS agent grant without uninstalling
   livedoc wps op --target ID --kind workbooks|sheets|selection|read|write
                 --book ID --sheet NAME --range A1:B2 [--values-file values.json]
+  livedoc wps run --target ID --book BOOK --file SCRIPT.js
+  livedoc wps doctor            Diagnose runtime, registration and WPS connectivity
   livedoc wps logs              Show the local JSONL audit path
   livedoc targets               List active Office contexts
   livedoc exec --target ID --code 'return Application.Selection.Address()'
@@ -36,15 +40,17 @@ Usage:
   livedoc exec --target ID --stdin [--timeout 30000]
 
 Config: LIVEDOC_PORT (default 18765), LIVEDOC_HOME, LIVEDOC_TLS_CERT and LIVEDOC_TLS_KEY.
-Output: JSON on stdout; errors on stderr. Code is executed in the paired host, not in Node.
+Output: JSON on stdout; errors on stderr. Use 'wps run' for local workbook scripts.
 `;
 const wpsUsage=`WPS commands:
   livedoc wps install --dry-run
   livedoc wps install [--trust-local-agent]
   livedoc wps uninstall
   livedoc wps revoke
+  livedoc wps doctor
   livedoc wps logs
   livedoc wps op --help
+  livedoc wps run --help
 
 `+ 'The trust flag is for a one-time decision by the Windows user. It enables\n'+
   'bounded operations on all open WPS workbooks without manual pairing.\n';
@@ -59,11 +65,19 @@ BOOK comes from workbooks. Selection requires that workbook to be active.
 FILE contains a rectangular 2D JSON array matching the range. Only literal
 values are accepted. Use livedoc skill for the Agent workflow.
 `;
+const scriptUsage=`Run JavaScript against one open WPS workbook (no extra pairing):
+  livedoc wps run --target ID --book BOOK --file SCRIPT.js [--timeout 30000]
+  livedoc wps run --target ID --book BOOK --stdin [--timeout 30000]
+
+Use a synchronous JavaScript function body returning JSON. Workbook is the
+only WPS object provided. See livedoc skill for supported members and examples.
+Use disposable workbooks first; a script error does not roll back prior calls.
+`;
 const option=(args,key)=>{const i=args.indexOf(key);return i>=0?args[i+1]:undefined;};
 async function readStdin(){let s='';for await(const c of process.stdin){s+=c;if(s.length>128*1024)throw Error('Input too large');}return s;}
-async function connect(path,method='GET',data) {
+async function connect(path,method='GET',data,signal) {
   const s=await loadState();const url=`${s.https?'https':'http'}://127.0.0.1:${s.port}${path}`;
-  const response=await fetch(url,{method,headers:{Authorization:`Bearer ${s.token}`,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,signal:AbortSignal.timeout(135_000)});
+  const response=await fetch(url,{method,headers:{Authorization:`Bearer ${s.token}`,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,signal:signal??AbortSignal.timeout(135_000)});
   const result=await response.json();if(!response.ok||!result.ok){const e=new Error(result.error?.message||`HTTP ${response.status}`);e.code=result.error?.code;throw e;}return result;
 }
 async function main(){
@@ -89,7 +103,35 @@ async function main(){
     const action=args[0];
     if(!action||['help','-h','--help'].includes(action)){process.stdout.write(wpsUsage);return;}
     if(action==='op'&&['help','-h','--help'].includes(args[1])){process.stdout.write(operationUsage);return;}
+    if(action==='run'){
+      if(args.slice(1).some(x=>['help','-h','--help'].includes(x))){process.stdout.write(scriptUsage);return;}
+      const targetId=option(args,'--target'), book=option(args,'--book');
+      const file=option(args,'--file'), stdin=args.includes('--stdin');
+      if(!book||!targetId||Number(Boolean(file))+Number(stdin)!==1)
+        throw Error('Provide --target, --book and exactly one of --file or --stdin');
+      const timeoutMs=Number(option(args,'--timeout')??30_000);
+      const {runWorkbookScript,validateScript}=await import('./wps-script.js');
+      const code=stdin?await readStdin():await fs.readFile(file,'utf8');
+      validateScript(code,book,timeoutMs);
+      const scriptId=randomUUID();
+      const record={operation:'script',scriptId,targetId,book,sha256:createHash('sha256').update(code).digest('hex')};
+      try{await audit(process.env,{...record,event:'requested'});}
+      catch{throw Error('Audit log unavailable; script not started');}
+      let result, failure;
+      try{
+        result=await runWorkbookScript({code,book,timeoutMs,send:async(operation,remaining)=>{
+          const reply=await connect('/v1/wps/operation','POST',{targetId,operation,scriptId,timeoutMs:remaining},
+            AbortSignal.timeout(remaining));
+          return reply.result;
+        }});
+      }catch(err){failure=err;}
+      try{await audit(process.env,{...record,event:'finished',ok:!failure});}
+      catch{throw Error('Script outcome could not be logged. Check the workbook before retrying');}
+      if(failure)throw failure;
+      console.log(JSON.stringify({ok:true,result,scriptId}));return;
+    }
     const dryRun=args.includes('--dry-run'),grant=args.includes('--trust-local-agent');
+    if(action==='doctor'){console.log(JSON.stringify(await wpsDoctor({connect,version})));return;}
     if(action==='logs'){console.log(JSON.stringify({ok:true,path:auditPath(process.env)}));return;}
     if(action==='revoke'){await setLocalTrust(false);console.log(JSON.stringify({ok:true,revoked:true}));return;}
     if(action==='op'){
@@ -102,17 +144,23 @@ async function main(){
       if(!targetId)throw Error('Use --target with the local-wps ID from livedoc targets');
       console.log(JSON.stringify(await connect('/v1/wps/operation','POST',{targetId,operation})));return;
     }
-    if(!['install','uninstall'].includes(action))throw Error('Expected livedoc wps install|uninstall|op|logs|revoke');
+    if(!['install','uninstall'].includes(action))throw Error('Expected livedoc wps install|uninstall|op|run|logs|revoke');
     if(grant&&process.platform!=='win32')throw Error('Local-agent WPS installation is currently Windows-only');
     let url=`http://127.0.0.1:${Number(process.env.LIVEDOC_PORT||DEFAULT_PORT)}/wps-addon/`;
-    try{const st=await loadState();url=`${st.https?'https':'http'}://127.0.0.1:${st.port}/wps-addon/`;}catch{}
+    try{
+      const st=grant&&!dryRun?await connect('/v1/status'):await loadState();
+      if(grant&&!dryRun&&st.version!==version)throw Error('runtime version mismatch');
+      url=`${st.https?'https':'http'}://127.0.0.1:${st.port}/wps-addon/`;
+    }catch{
+      if(grant&&!dryRun)throw Error('Start the matching runtime first. Run livedoc wps doctor to diagnose.');
+    }
     if(!dryRun&&action==='uninstall')await setLocalTrust(false);
     if(action==='install'){
       const key=grant&&!dryRun?await setLocalTrust(true):await localTrustKey(process.env);
       if(key||grant)url+=dryRun?'local/INSTALL_KEY_REDACTED/':'local/'+key+'/';
     }
     const result=await writeWpsPublish({action,baseUrl:url,dryRun});
-    console.log(JSON.stringify({ok:true,...result,...grant&&{localAgentTrust:!dryRun,scope:'all open WPS spreadsheets; reads and literal writes'}}));return;
+    console.log(JSON.stringify({ok:true,...result,...grant&&{localAgentTrust:!dryRun,scope:'all open WPS spreadsheets; scripts can read and make supported edits to their selected workbook'}}));return;
   }
   if(cmd==='stop'){console.log(JSON.stringify(await connect('/v1/stop','POST',{})));return;}
   if(cmd==='status'){console.log(JSON.stringify(await connect('/v1/status')));return;}

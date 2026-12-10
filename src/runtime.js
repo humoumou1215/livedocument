@@ -107,7 +107,7 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
       const content=await readFile(new URL(map[asset],import.meta.url));
       res.writeHead(200,{'Content-Type':asset.endsWith('.xml')?'application/xml':(asset.endsWith('.html')||asset.endsWith('/'))?'text/html; charset=utf-8':'text/javascript','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});res.end(content);return;
     }
-    if(req.method==='GET'&&u.pathname==='/v1/status') {auth(req,cliToken);prune();respond(res,200,{ok:true,pid:process.pid,port:expectedPort,targets:targets.size,version});return;}
+    if(req.method==='GET'&&u.pathname==='/v1/status') {auth(req,cliToken);prune();respond(res,200,{ok:true,pid:process.pid,port:expectedPort,targets:targets.size,version,https:Boolean(tls)});return;}
     if(req.method==='POST'&&u.pathname==='/v1/stop') {auth(req,cliToken);respond(res,200,{ok:true});setImmediate(()=>stop());return;}
     if(req.method==='POST'&&u.pathname==='/v1/pair-code') {auth(req,cliToken);const code=String(randomInt(10_000_000,100_000_000));codes.set(code,Date.now()+PAIR_TTL);respond(res,200,{ok:true,code,expiresInSeconds:120});return;}
     if(req.method==='POST'&&u.pathname==='/v1/pair') {
@@ -145,8 +145,11 @@ export function createRuntime({port=DEFAULT_PORT, env=process.env, host='127.0.0
         try{operation=validateOperation(data.operation);}catch(e){throw fail(400,e.message,'VALIDATION');}
       }else code=validateText(data.code,MAX_CODE,'code');
       const timeoutMs=Math.min(120_000,Math.max(1000,Number(data.timeoutMs)||30_000));
+      const scriptId = data.scriptId;
+      if (bounded && scriptId !== undefined && (typeof scriptId !== 'string' ||
+          !/^[a-f0-9-]{36}$/.test(scriptId))) throw fail(400,'Invalid script ID','VALIDATION');
       const id=rand(12);
-      const record=operation&&{id,targetId:t.id,operation:operation.kind,book:operation.book,sheet:operation.sheet,range:operation.range};
+      const record=operation&&{id,targetId:t.id,operation:operation.kind,scriptId,book:operation.book,sheet:operation.sheet,range:operation.range};
       if(record){
         try{await audit(env,{...record,event:'requested'});}catch{throw fail(503,'Audit log unavailable; operation not sent','AUDIT_UNAVAILABLE');}
       }

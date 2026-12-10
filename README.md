@@ -6,7 +6,7 @@
 
 ## Windows WPS 表格：Agent 一次授权
 
-0.1.2 新增一次性安装授权和结构化读写，真实 WPS 后台启动待实机验收。见 [安装、调用和审计](docs/WPS-LOCAL-AGENT.md)。npm 上的 0.1.1 不包含该功能。
+0.1.2-next.0 工程预览新增一次安装授权、WPS 表格脚本和连接诊断，不改变 npm 的稳定版。真实 Windows WPS 后台启动待实机验收。见 [一句话开始、安装和排查](docs/WPS-LOCAL-AGENT.md)。
 
 ## Development status / 开发进度
 
