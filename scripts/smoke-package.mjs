@@ -1,3 +1,4 @@
+import {mockWps} from './mock-wps.mjs';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,copyFile} from 'node:fs/promises';
@@ -92,10 +93,10 @@ try {
   if(process.platform==='win32')assert.equal((await json('wps','doctor')).state,'CONNECTED');
   const {makeWorkbookOperations}=await import('../src/bridge/workbook-ops.js');
   const makeBook=(Name,n)=>{const cell={Value2:n};
-    return {Name,cell,Worksheets:{Count:1,Item:()=>({Name:'Sheet1',Range:()=>cell})}};};
+    return {Name,FullName:'C:/test/'+Name,cell,Worksheets:{Count:1,Item:()=>({Name:'Sheet1',Range:()=>cell})}};};
   const a=makeBook('example.xlsx',20), b=makeBook('leave-alone.xlsx',99);
-  let books=[a,b];
-  const host=makeWorkbookOperations({get Workbooks(){return {Count:books.length,Item:i=>books[i-1]};}});
+  const mock=mockWps([a,b]);
+  const host=makeWorkbookOperations(mock.host);
   async function cycle(){
     const {job}=await post('/v1/bridge/next',{targetId:wpsTarget},wpsToken);
     let payload;
@@ -116,7 +117,8 @@ try {
   assert.equal((await write).result,42);
   assert.equal(a.cell.Value2,42);
   assert.equal(b.cell.Value2,99);
-  books=[b];
+  mock.emit('WorkbookBeforeClose',a);
+  mock.setBooks([b]);
   const stale=task(); const rejected=assert.rejects(stale,/Workbook is no longer open/);
   await cycle(); await rejected;
   assert.equal((await json('wps','revoke')).ok,true);

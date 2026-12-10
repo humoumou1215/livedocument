@@ -8,6 +8,7 @@ import {promisify} from 'node:util';
 import {createRuntime} from '../src/runtime.js';
 import {setLocalTrust,auditPath} from '../src/local-trust.js';
 import {makeWorkbookOperations,validateOperation} from '../src/bridge/workbook-ops.js';
+import {mockWps} from '../scripts/mock-wps.mjs';
 const run=promisify(execFile);
 
 test('installed grant attaches WPS without pairing; CLI reads and writes two open books; audit, raw-script and revoke guards',async()=>{
@@ -33,11 +34,10 @@ test('installed grant attaches WPS without pairing; CLI reads and writes two ope
     assert.equal(attached.status,200);
     const {targetId,bridgeToken}=attached.value;
     const createBook=(name,value)=>{const range={Value2:value,NumberFormat:'General'};const sheet={Name:'Sheet1',Range:()=>range};
-      return {Name:name,Worksheets:{Count:1,Item:()=>sheet},range};};
+      return {Name:name,FullName:'C:/test/'+name,Worksheets:{Count:1,Item:()=>sheet},range};};
     const a=createBook('a.xlsx',11),b=createBook('b.xlsx',22);
-    let books=[a,b];
-    const app={get Workbooks(){return {Count:books.length,Item:i=>books[i-1]};},ActiveWorkbook:a,Selection:{Address:()=>'$B$2'}};
-    const execute=makeWorkbookOperations(app);
+    const mock=mockWps([a,b]);
+    const execute=makeWorkbookOperations(mock.host);
     let requestedAtExecution=0;
     const loop=(async()=>{
       try{
@@ -84,7 +84,7 @@ test('installed grant attaches WPS without pairing; CLI reads and writes two ope
       assert.equal(a.range.Value2,11);
       assert.equal(b.range.NumberFormat,'0.00');
       const beforeClose=requestedAtExecution;
-      books=[a]; const after=(await op('--kind','workbooks')).result;
+      mock.emit('WorkbookBeforeClose',b); mock.setBooks([a]); const after=(await op('--kind','workbooks')).result;
       assert.equal(after.length,1);
       await assert.rejects(()=>op('--kind','read','--book',book,'--sheet','Sheet1','--range','A1'),/Workbook is no longer open/);
       assert.equal(requestedAtExecution,beforeClose+2);

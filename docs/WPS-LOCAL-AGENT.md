@@ -29,7 +29,9 @@ livedoc wps doctor
 livedoc wps install --trust-local-agent
 ```
 
-首次安装后，完全退出并重启 WPS 表格（如果运行时的端口更改也需要更新注册）。
+首次安装或升级后，先保存其他文档，再通过 WPS 的退出功能完全退出并重开表格。
+如果只关闭窗口但任务管理器里还有 WPS 表格进程，插件可能没重载。
+如果运行时的端口更改，也需要更新注册。
 如果曾装过之前仅支持字面值写入的本地预览，升级后须确认新权限一次。
 这个授权覆盖本机该账号下所有已打开和后来打开的 WPS 工作簿，
 但单次脚本必须指定一个工作簿，不需要逐文件或逐操作审批。
@@ -40,7 +42,8 @@ livedoc wps op --target TARGET --kind workbooks
 livedoc wps run --target TARGET --book BOOK --file script.js
 ```
 
-TARGET 来自 doctor，BOOK 来自该目标的工作簿列表。脚本写法见 `livedoc skill`；
+TARGET 来自 doctor，BOOK 来自该目标的工作簿列表。关闭再打开同一个文件也要重新查询 ID；
+同时打开两个同名文件时，先隔离目标，不要按文件名或列表位置猜。脚本写法见 `livedoc skill`；
 `livedoc wps run --help` 显示参数。脚本在 CLI 中的隔离 JavaScript 引擎执行，
 只通过经过校验的桥接调用所选工作簿，不把代码交给 WPS 加载项求值。
 本版支持获取工作表名、选区地址、区域值和基本数字格式；没有开放全部原生 API。
@@ -55,7 +58,7 @@ TARGET 来自 doctor，BOOK 来自该目标的工作簿列表。脚本写法见 
 | npm 装完但找不到 `livedoc` | 重新打开终端，运行 `where livedoc` 和 `npm prefix -g` 检查 PATH；不要粘贴两条命令到同一行。 |
 | 运行时无法连接或版本旧 | 运行 `livedoc wps doctor`。必要时停止旧版本再启动。启动不了用 `livedoc serve` 查看端口或权限错误。 |
 | 已授权但没有 WPS 目标 | 打开 WPS **表格**，彻底退出再启动，期间保持 runtime 运行；查看 [WPS 加载项可用性](https://open.wps.cn/documents/app-integration-dev/wps365/client/wpsoffice/jsapi/addin-api/wps-addin-availability)。doctor 不能证明当前 WPS 版本支持加载项。 |
-| 找不到文件、同名文件、工作簿 ID 失效 | 重新列出工作簿，找不到时请用户打开。同名时请用户确认，不能退回当前活动窗口。若没有任何工作簿变动但 ID 一直变化，记下 WPS 版本并报告。 |
+| 找不到文件、同名文件、工作簿 ID 失效 | 重新列出工作簿，找不到时请用户打开。同名时请用户确认，不能退回当前活动窗口。若提示宿主未提供工作簿生命周期事件，记下 WPS 版本并报告；不要以文件名或列表位置代替 ID。 |
 | 工作表保护、API 不可用 | 查准确的工作表名和保护状态；不自动解除保护或改走手动脚本。 |
 | 超时、连接断开、脚本失败或审计结果写失败 | 可能有部分改动；先查看目标和数据，再决定是否需要重做。不要把一次脚本当作事务。 |
 

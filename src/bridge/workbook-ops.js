@@ -30,44 +30,109 @@ function validValue(v) {
   return typeof v==='boolean'||(typeof v==='number'&&Number.isFinite(v))||
     (typeof v==='string'&&v.length<=32767&&!/^[\s\u0000-\u001f]*[=+@-]/.test(v));
 }
+// WPS may return a new proxy each time the same workbook is resolved.
+function identity(book) {
+  try {
+    const name=book?.Name, full=book?.FullName;
+    if(typeof name!=='string'||!name||typeof full!=='string')return null;
+    if(full===name||(full===''&&book.Path===''))return {name,key:'unsaved:'+name};
+    return full?{name,key:'file:'+full}:null;
+  } catch {return null;}
+}
+const STALE='Workbook is no longer open or its handle changed; list workbooks again';
+const EVENTS=['WorkbookBeforeClose','WorkbookOpen','NewWorkbook'];
+
 export function makeWorkbookOperations(app) {
-  let sequence=0, known=new Map();
-  function openBooks(){
-    const books=app.Workbooks;
-    const live=new Map();
-    for(let i=1;i<=Math.min(books.Count,200);i++){
-      const book=books.Item(i);
-      const entry=[...known].find(([,previous])=>previous===book);
-      live.set(entry?entry[0]:String(++sequence),book);
-    }
-    known=live;
-    return live;
+  let sequence=0, known=new Map(), revision=0, lifecycle=false, events;
+  const registered=[];
+  function invalidate(book){
+    revision++;
+    const info=identity(book);
+    if(info)known.delete(info.key);
+    else known.clear();
   }
-  return async function execute(op,beforeWrite=()=>{}){
+  function dispose(){
+    lifecycle=false;
+    for(const name of registered.splice(0)){
+      try{events.RemoveApiEventListener(name);}catch{}
+    }
+    known.clear();
+  }
+  try{
+    events=app.ApiEvent;
+    for(const name of EVENTS){
+      if(events.AddApiEventListener(name,invalidate)===false)throw Error('Event registration failed');
+      registered.push(name);
+    }
+    lifecycle=true;
+  }catch{dispose();}
+
+  function openBooks(){
+    if(!lifecycle)throw Error('This WPS host does not provide workbook lifecycle events; local workbook operations are unavailable');
+    const snapshotRevision=revision;
+    try{
+      const books=app.Workbooks, count=books.Count;
+      if(!Number.isSafeInteger(count)||count<0||count>200)throw Error('Cannot identify the open workbooks');
+      const entries=new Map();
+      for(let i=1;i<=count;i++){
+        const book=books.Item(i), info=identity(book);
+        if(!info)throw Error('WPS did not provide a workbook identity; try saving the workbook and listing again');
+        if(entries.has(info.key))entries.set(info.key,null);
+        else entries.set(info.key,{...info,book});
+      }
+      if(revision!==snapshotRevision||books.Count!==count)throw Error('Workbook list changed; list workbooks again');
+      const live=new Map(), keys=new Map();
+      for(const entry of entries.values()){
+        if(!entry)continue; // Do not issue an ID for ambiguous identities.
+        const id=known.get(entry.key)??String(++sequence);
+        if(id.length>9)throw Error('Workbook ID limit reached; restart WPS to start a new session');
+        keys.set(entry.key,id);
+        live.set(id,entry);
+      }
+      known=keys;
+      return live;
+    }catch(error){
+      known.clear();
+      throw error;
+    }
+  }
+  async function execute(op,beforeWrite=()=>{}){
     validateOperation(op);
     const live=openBooks();
-    if(op.kind==='workbooks')return [...live].map(([id,book])=>({id,name:book.Name}));
-    const book=live.get(op.book);
-    if(!book)throw Error('Workbook is no longer open or its handle changed; list workbooks again');
+    if(op.kind==='workbooks')return [...live].map(([id,{name}])=>({id,name}));
+    const entry=live.get(op.book);
+    if(!entry)throw Error(STALE);
+    const {book,key}=entry;
+    const recheck=()=>{
+      if(identity(book)?.key!==key||known.get(key)!==op.book)throw Error(STALE);
+    };
     if(op.kind==='sheets'){
       const collection=book.Worksheets, sheets=[];
       for(let i=1;i<=Math.min(collection.Count,200);i++)sheets.push(collection.Item(i).Name);
+      recheck();
       return sheets;
     }
     if(op.kind==='selection'){
-      if(app.ActiveWorkbook!==book)throw Error('The requested workbook is not active');
+      if(identity(app.ActiveWorkbook)?.key!==key)throw Error('The requested workbook is not active');
       const selection=app.Selection;
-      return typeof selection.Address==='function'?selection.Address():selection.Address;
+      const address=typeof selection.Address==='function'?selection.Address():selection.Address;
+      if(identity(app.ActiveWorkbook)?.key!==key)throw Error('The requested workbook is not active');
+      recheck();
+      return address;
     }
     const sheet=book.Worksheets.Item(op.sheet);
     if (sheet.Name!==op.sheet) throw Error('Worksheet does not match the requested name');
     const range=sheet.Range(op.range);
+    recheck();
     if(op.kind==='read')return range.Value2;
     if(op.kind==='read-format')return range.NumberFormat;
     if(book.ReadOnly||sheet.ProtectContents)throw Error('Workbook or worksheet is not writable');
     beforeWrite();
+    recheck();
     if(op.kind==='format'){range.NumberFormat=op.format;return {range:op.range};}
     range.Value2=op.values.length===1&&op.values[0].length===1?op.values[0][0]:op.values;
     return {range:op.range,cells:op.values.length*op.values[0].length};
-  };
+  }
+  execute.dispose=dispose;
+  return execute;
 }

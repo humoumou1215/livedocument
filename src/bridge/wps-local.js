@@ -25,5 +25,5 @@ export async function startLocalWps(Application,installKey){
       }
       await new Promise(resolve=>setTimeout(resolve,3000));
     }
-  } finally { running=false; }
+  } finally { execute.dispose(); running=false; }
 }
