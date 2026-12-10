@@ -78,3 +78,66 @@ test('hosts without lifecycle events cannot use unsafe path-only handles',async(
   const run=makeWorkbookOperations(mock.host);
   await assert.rejects(run({kind:'workbooks'}),/lifecycle events/);
 });
+
+
+test('Save As retires the old ID and leaves unrelated open workbooks usable',async()=>{
+  const a=book('a.xlsx','C:/a/a.xlsx'), other=book('other.xlsx','C:/a/other.xlsx');
+  const mock=mockWps([a,other]);
+  const run=makeWorkbookOperations(mock.host);
+  const [old,unrelated]=await run({kind:'workbooks'});
+  mock.emit('WorkbookBeforeSave',a,true);
+  await assert.rejects(run({kind:'workbooks'}),/save is still pending/);
+  a.Name='saved-copy.xlsx';
+  a.FullName='C:/a/saved-copy.xlsx';
+  mock.emit('WorkbookAfterSave',a,true);
+  await assert.rejects(run({kind:'sheets',book:old.id}),/no longer open/);
+  const [fresh,otherCurrent]=await run({kind:'workbooks'});
+  assert.notEqual(fresh.id,old.id);
+  assert.deepEqual(await run({kind:'sheets',book:fresh.id}),['Sheet1']);
+  assert.deepEqual(otherCurrent,unrelated);
+  assert.deepEqual(await run({kind:'sheets',book:unrelated.id}),['Sheet1']);
+});
+
+test('matched ordinary saves preserve stable IDs only if the workbook key is unchanged',async()=>{
+  const a=book('a.xlsx','C:/a/a.xlsx');
+  const mock=mockWps([a]);
+  const run=makeWorkbookOperations(mock.host);
+  const before=await run({kind:'workbooks'});
+  mock.emit('WorkbookBeforeSave',a,false);
+  await assert.rejects(run({kind:'sheets',book:before[0].id}),/save is still pending/);
+  mock.emit('WorkbookAfterSave',a,true);
+  assert.deepEqual(await run({kind:'workbooks'}),before);
+
+  mock.emit('WorkbookBeforeSave',a,false);
+  a.Name='renamed.xlsx';
+  a.FullName='C:/a/renamed.xlsx';
+  mock.emit('WorkbookAfterSave',a,true);
+  const [renamed]=await run({kind:'workbooks'});
+  assert.notEqual(renamed.id,before[0].id);
+  await assert.rejects(run({kind:'sheets',book:before[0].id}),/no longer open/);
+});
+
+test('unmatched or ambiguous save-event data does not preserve stale IDs',async()=>{
+  const a=book('a.xlsx','C:/a/a.xlsx'), other=book('other.xlsx','C:/a/other.xlsx');
+  const mock=mockWps([a,other]);
+  const run=makeWorkbookOperations(mock.host);
+  const [old,unrelated]=await run({kind:'workbooks'});
+  mock.emit('WorkbookAfterSave',a,true);
+  await assert.rejects(run({kind:'sheets',book:old.id}),/no longer open/);
+  await assert.rejects(run({kind:'sheets',book:unrelated.id}),/no longer open/);
+  const current=await run({kind:'workbooks'});
+  mock.emit('WorkbookBeforeSave',a,false);
+  mock.emit('WorkbookAfterSave',null,true);
+  const latest=await run({kind:'workbooks'});
+  assert.notDeepEqual(latest,current);
+});
+
+test('hosts that cannot subscribe to a required save event fail closed',async()=>{
+  for(const unavailable of ['WorkbookBeforeSave','WorkbookAfterSave']){
+    const mock=mockWps([book('a.xlsx','C:/a/a.xlsx')]);
+    const add=mock.host.ApiEvent.AddApiEventListener;
+    mock.host.ApiEvent.AddApiEventListener=(name,callback)=>name===unavailable?false:add(name,callback);
+    const run=makeWorkbookOperations(mock.host);
+    await assert.rejects(run({kind:'workbooks'}),/lifecycle events/);
+  }
+});

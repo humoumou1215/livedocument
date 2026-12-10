@@ -11,5 +11,5 @@ export function mockWps(initial, active=initial[0]) {
   };
   let books=initial;
   return {host, setBooks(next){books=next;}, setActive(book){active=book;},
-    emit(name,book){handlers.get(name)?.(book && {...book});}};
+    emit(name,book,...args){handlers.get(name)?.(book && {...book},...args);}};
 }

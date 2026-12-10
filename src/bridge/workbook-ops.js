@@ -40,16 +40,43 @@ function identity(book) {
   } catch {return null;}
 }
 const STALE='Workbook is no longer open or its handle changed; list workbooks again';
-const EVENTS=['WorkbookBeforeClose','WorkbookOpen','NewWorkbook'];
+const SAVE_PENDING='A workbook save is still pending; finish saving or restart WPS if it was cancelled';
 
 export function makeWorkbookOperations(app) {
   let sequence=0, known=new Map(), revision=0, lifecycle=false, events;
+  let saveDepth=0, pendingSave=null;
   const registered=[];
   function invalidate(book){
     revision++;
     const info=identity(book);
     if(info)known.delete(info.key);
     else known.clear();
+  }
+  // SaveAsUI indicates a dialog, not a guarantee that false means no path change.
+  // Match the before/after identity and never serve targets mid-save.
+  function beforeSave(book,saveAsUI){
+    revision++;
+    const key=identity(book)?.key;
+    if(++saveDepth===1&&key){
+      pendingSave={key,ordinary:saveAsUI===false};
+      if(!pendingSave.ordinary)known.delete(key);
+    }else{
+      pendingSave=null;
+      known.clear();
+    }
+  }
+  function afterSave(book,success){
+    revision++;
+    const key=identity(book)?.key;
+    if(!pendingSave||!key){
+      // Without a trustworthy pair, we cannot know which old path was held.
+      known.clear();
+    }else if(!pendingSave.ordinary||pendingSave.key!==key||success!==true){
+      known.delete(pendingSave.key);
+      known.delete(key);
+    }
+    if(saveDepth>0)saveDepth--;
+    pendingSave=null;
   }
   function dispose(){
     lifecycle=false;
@@ -60,8 +87,11 @@ export function makeWorkbookOperations(app) {
   }
   try{
     events=app.ApiEvent;
-    for(const name of EVENTS){
-      if(events.AddApiEventListener(name,invalidate)===false)throw Error('Event registration failed');
+    for(const [name,handler] of [
+      ['WorkbookBeforeClose',invalidate], ['WorkbookOpen',invalidate], ['NewWorkbook',invalidate],
+      ['WorkbookBeforeSave',beforeSave], ['WorkbookAfterSave',afterSave],
+    ]){
+      if(events.AddApiEventListener(name,handler)===false)throw Error('Event registration failed');
       registered.push(name);
     }
     lifecycle=true;
@@ -69,6 +99,7 @@ export function makeWorkbookOperations(app) {
 
   function openBooks(){
     if(!lifecycle)throw Error('This WPS host does not provide workbook lifecycle events; local workbook operations are unavailable');
+    if(saveDepth>0)throw Error(SAVE_PENDING);
     const snapshotRevision=revision;
     try{
       const books=app.Workbooks, count=books.Count;
@@ -104,6 +135,7 @@ export function makeWorkbookOperations(app) {
     if(!entry)throw Error(STALE);
     const {book,key}=entry;
     const recheck=()=>{
+      if(saveDepth>0)throw Error(SAVE_PENDING);
       if(identity(book)?.key!==key||known.get(key)!==op.book)throw Error(STALE);
     };
     if(op.kind==='sheets'){
