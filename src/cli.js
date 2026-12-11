@@ -44,7 +44,7 @@ async function main(){
   }
   if(cmd==='start') {
     try{const s=await connect('/v1/status');console.log(JSON.stringify({...s,alreadyRunning:true}));return;}catch{}
-    const child=spawn(process.execPath,[fileURLToPath(new URL('./cli.js',import.meta.url)),'serve'],{detached:true,stdio:'ignore',env:process.env});child.unref();
+    const child=spawn(process.execPath,[fileURLToPath(new URL('./cli.js',import.meta.url)),'serve'],{detached:true,windowsHide:true,stdio:'ignore',env:process.env});child.unref();
     for(let i=0;i<40;i++) {await new Promise(r=>setTimeout(r,100));try{const s=await connect('/v1/status');console.log(JSON.stringify({...s,url:`${process.env.LIVEDOC_TLS_CERT?'https':'http'}://127.0.0.1:${s.port}`}));return;}catch{}}
     throw Error('Runtime did not start; run `livedoc serve` to inspect the error');
   }
