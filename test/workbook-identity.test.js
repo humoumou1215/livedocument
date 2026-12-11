@@ -86,7 +86,8 @@ test('Save As retires the old ID and leaves unrelated open workbooks usable',asy
   const run=makeWorkbookOperations(mock.host);
   const [old,unrelated]=await run({kind:'workbooks'});
   mock.emit('WorkbookBeforeSave',a,true);
-  await assert.rejects(run({kind:'workbooks'}),/save is still pending/);
+  assert.deepEqual(await run({kind:'workbooks'}),{status:'non-actionable',reason:'SAVE_PENDING',
+    workbooks:[{name:'a.xlsx'},{name:'other.xlsx'}]});
   a.Name='saved-copy.xlsx';
   a.FullName='C:/a/saved-copy.xlsx';
   mock.emit('WorkbookAfterSave',a,true);
@@ -140,4 +141,55 @@ test('hosts that cannot subscribe to a required save event fail closed',async()=
     const run=makeWorkbookOperations(mock.host);
     await assert.rejects(run({kind:'workbooks'}),/lifecycle events/);
   }
+});
+
+test('pending discovery is read-only, has no IDs, and cannot reopen the write fence',async()=>{
+  const a=book('a.xlsx','C:/test/a.xlsx'), b=book('b.xlsx','C:/test/b.xlsx');
+  const mock=mockWps([a,b]);
+  const run=makeWorkbookOperations(mock.host);
+  const [first,second]=await run({kind:'workbooks'});
+  mock.emit('WorkbookBeforeSave',a,true);
+  // Host remains responsive; the still-pending state is not cleared by this.
+  Object.defineProperty(mock.host,'Ready',{get(){assert.fail('Ready must not be probed');}});
+  let inspected=0;
+  const placeholder={
+    Name:'C:/private/not-for-output.xlsx',
+    get FullName(){assert.fail('discovery read a path');},
+    get Worksheets(){assert.fail('discovery read workbook contents');}
+  };
+  let observed=[a,placeholder,b];
+  Object.defineProperty(mock.host,'Workbooks',{get(){return {Count:observed.length,Item:i=>observed[i-1]};},configurable:true});
+  let nativeWrites=0;
+  for(const book of [a,b])
+    Object.defineProperty(book.cell,'Value2',{get(){return 1;},set(){nativeWrites++;}});
+  const discover=()=>run({kind:'workbooks'});
+  assert.deepEqual(await discover(),{status:'non-actionable',reason:'SAVE_PENDING',
+    workbooks:[{name:'a.xlsx'},{name:null},{name:'b.xlsx'}]});
+  await assert.rejects(run(write(first.id,10),()=>inspected++),/save is still pending/);
+  await assert.rejects(run(write(second.id,20),()=>inspected++),/save is still pending/);
+  assert.equal(inspected,0);
+  assert.equal(a.cell.Value2,1);
+  assert.equal(b.cell.Value2,1);
+  assert.equal(nativeWrites,0);
+  observed=[];
+  assert.deepEqual(await discover(),{status:'empty',reason:'SAVE_PENDING',workbooks:[]});
+  Object.defineProperty(mock.host,'Workbooks',{get(){throw Error('private path');},configurable:true});
+  assert.deepEqual(await discover(),{status:'unavailable',reason:'SAVE_PENDING'});
+});
+
+test('pending discovery does not allocate a handle or rewrite the existing registry',async()=>{
+  const a=book('a.xlsx','C:/test/a.xlsx'), b=book('b.xlsx','C:/test/b.xlsx');
+  const mock=mockWps([a,b]);
+  const run=makeWorkbookOperations(mock.host);
+  const [first,second]=await run({kind:'workbooks'});
+  mock.emit('WorkbookBeforeSave',a,true);
+  const c=book('c.xlsx','C:/test/c.xlsx');
+  mock.setBooks([c]);
+  await run({kind:'workbooks'});
+  mock.setBooks([a,b,c]);
+  mock.emit('WorkbookAfterSave',a,true);
+  const [fresh,unchanged,newBook]=await run({kind:'workbooks'});
+  assert.notEqual(fresh.id,first.id);
+  assert.equal(unchanged.id,second.id);
+  assert.equal(Number(newBook.id),Number(second.id)+2);
 });

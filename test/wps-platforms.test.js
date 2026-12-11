@@ -8,6 +8,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {localTrustKey} from '../src/local-trust.js';
+import {makeWorkbookOperations} from '../src/bridge/workbook-ops.js';
+import {mockWps} from '../scripts/mock-wps.mjs';
 import {wpsAddonDirectory} from '../src/wps-install.js';
 
 const cli=fileURLToPath(new URL('../src/cli.js',import.meta.url));
@@ -60,7 +62,8 @@ for(const platform of ['win32','darwin']){
     assert.equal((await run('wps','doctor')).state,'TRUST_NOT_ENABLED');
     const preview=await run('wps','install','--dry-run');
     assert.match(preview.preview,/LiveDocumentSheet/);
-    assert.doesNotMatch(JSON.stringify(preview),/private-value|INSTALL_KEY_REDACTED|LiveDocumentWriter|LiveDocumentSlide/);
+    assert.doesNotMatch(JSON.stringify(preview),/private-value|INSTALL_KEY_REDACTED/);
+    assert.doesNotMatch(preview.preview,/LiveDocumentWriter|LiveDocumentSlide/);
     await assert.rejects(run('wps','install'),/one-time approval/);
     await assert.rejects(fs.stat(grantPath),{code:'ENOENT'});
     assert.equal(await fs.readFile(xml,'utf8'),legacy);
@@ -75,7 +78,10 @@ for(const platform of ['win32','darwin']){
     assert.match(registered,/private-value/);
     assert.doesNotMatch(registered,/LiveDocumentWriter|LiveDocumentSlide/);
     assert.equal((await run('wps','doctor')).state,'WPS_NOT_CONNECTED');
-    assert.doesNotMatch(JSON.stringify(await run('wps','install','--dry-run')),new RegExp(key));
+    const current=await run('wps','install','--dry-run');
+    assert.equal(current.registration.status,'up-to-date');
+    assert.equal(current.changed,false);
+    assert.doesNotMatch(JSON.stringify(current),new RegExp(key));
     assert.doesNotMatch(JSON.stringify(await run('status')),new RegExp(key));
 
     env.LIVEDOC_PORT=String(first.port);
@@ -89,6 +95,45 @@ for(const platform of ['win32','darwin']){
     assert.equal(initial.status,200);
     const oldTarget=(await initial.json()).targetId;
     assert.equal((await run('wps','doctor')).state,'CONNECTED');
+    const {targets}=await run('targets');
+    assert.equal(targets[0].id,oldTarget);
+    assert.equal(targets[0].mode,'local-wps');
+    const a={Name:'scratch-a.xlsx',FullName:'/tmp/scratch-a.xlsx'}, b={Name:'scratch-b.xlsx',FullName:'/tmp/scratch-b.xlsx'};
+    for(const workbook of [a,b]){
+      const range={Value2:10};
+      workbook.Worksheets={Item:()=>({Name:'Sheet1',Range:()=>range})};
+    }
+    const attachedAgain=await attach();
+    assert.equal(attachedAgain.status,200);
+    const {targetId,bridgeToken}=await attachedAgain.json();
+    const host=mockWps([a,b]).host;
+    const execute=makeWorkbookOperations(host);
+    const ctl=new AbortController();
+    const bridge=async(endpoint,data)=>fetch(base+endpoint,{method:'POST',signal:ctl.signal,
+      headers:{Origin:base,Authorization:'Bearer '+bridgeToken,'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const worker=(async()=>{
+      while(!ctl.signal.aborted){
+        const reply=await bridge('/v1/bridge/next',{targetId});
+        if(reply.status===204)continue;
+        assert.equal(reply.status,200);
+        const {job}=await reply.json();
+        if(!job)continue;
+        const result=await execute(job.operation);
+        assert.equal((await bridge('/v1/bridge/result',{targetId,id:job.id,ok:true,result})).status,200);
+      }
+    })().catch(error=>{if(!ctl.signal.aborted)throw error;});
+    try{
+      const op=(kind,...args)=>run('wps','op','--target',targetId,'--kind',kind,...args);
+      const listed=(await op('workbooks')).result;
+      assert.deepEqual(listed.map(x=>x.name),[a.Name,b.Name]);
+      const args=id=>['--book',id,'--sheet','Sheet1','--range','A1'];
+      assert.equal((await op('read',...args(listed[0].id))).result,10);
+      const batch=path.join(home,'values.json');
+      await fs.writeFile(batch,'[[42]]');
+      assert.equal((await op('write',...args(listed[0].id),'--values-file',batch)).result.cells,1);
+      assert.equal((await op('read',...args(listed[0].id))).result,42);
+      assert.equal((await op('read',...args(listed[1].id))).result,10);
+    }finally{ctl.abort();await worker;execute.dispose();}
     await stop();
     assert.equal((await run('start')).port,first.port);
     const reattached=await attach();

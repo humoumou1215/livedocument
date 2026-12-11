@@ -19,7 +19,12 @@ not permission to inspect unrelated workbooks.
    user to open the file if missing, or choose if ambiguous; never guess from
    the active window. Use exact sheet names. If an ID changes, rediscover it;
    if IDs repeatedly change despite no workbook changes, report a host
-   compatibility issue rather than falling back to a filename.
+   compatibility issue rather than falling back to a filename. If discovery
+   returns an object with `reason: SAVE_PENDING`, it is observation only:
+   `non-actionable` lists display labels (possibly null) without IDs,
+   `empty` means the host snapshot listed none, and `unavailable` means
+   there was no reliable snapshot. None clears the write block. Do not reuse
+   an earlier ID or retry writes on the strength of this diagnostic.
 4. Write a small synchronous JavaScript function body to a file and run
    `livedoc wps run --target TARGET --book BOOK --file script.js`. Return JSON,
    not native objects. Keep reads small, verify writes by reading back, and
