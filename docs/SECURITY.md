@@ -1,6 +1,6 @@
 # Security model / unresolved risks
 
-**Treat every paired `exec` as arbitrary code execution in an Office add-in webview.** There is no read-only classifier, JS sandbox, per-call consent or undo guarantee in v0.1. Any CLI process holding the local runtime state token can read/alter document content using APIs available to the paired add-in. A malicious script could also use network APIs exposed to that webview. Only pair and execute on a trusted personal machine.
+**Treat every paired `exec` as arbitrary code execution in an Office add-in webview.** There is no read-only classifier, JS sandbox or undo guarantee. The shipped pane shows the exact script and requires approval for each execution, including reads. It also rechecks the paired saved path/URL before running. This is not a guarantee after a script starts or if a different file occupies the same path. Any CLI process holding the local runtime state token can read/alter document content using APIs available to the paired add-in. A malicious script could also use network APIs exposed to that webview. Only pair and execute on a trusted personal machine.
 
 Controls implemented: localhost-only bind; Host/Origin validation to reduce DNS rebinding/cross-origin attacks; CLI bearer held in a user-private state file (POSIX permissions only); one-time short-lived pairing; failed-pair throttling; per-target random bearer; bounded request/code/result sizes; FIFO execution; target expiry; disconnect on execution timeout.
 

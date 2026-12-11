@@ -60,7 +60,8 @@ export function updateWpsPublishXml(existing,baseUrl,action='install'){
     const u=new URL(baseUrl);
     if(!['http:','https:'].includes(u.protocol)||!['127.0.0.1','localhost'].includes(u.hostname))throw Error('Only local HTTP(S) WPS add-in URLs are supported');
     if(!u.pathname.endsWith('/'))throw Error('WPS add-in URL must end with /');
-    addition='\n'+PLUGINS.map(([name,type])=>`  <jspluginonline name="${name}" type="${type}" url="${xmlEscape(u.href)}" enable="true"/>`).join('\n')+'\n';
+    const manual = /^\/wps-addon\/local\//.test(u.pathname)?new URL('/wps-addon/',u):u;
+    addition='\n'+PLUGINS.map(([name,type])=>`  <jspluginonline name="${name}" type="${type}" url="${xmlEscape((type==='et'?u:manual).href)}" enable="true"/>`).join('\n')+'\n';
   }
   filtered=filtered.replace(/\s*<\/jsplugins>/i,`${addition}</jsplugins>`);
   return filtered.endsWith('\n')?filtered:filtered+'\n';
@@ -87,4 +88,16 @@ export async function writeWpsPublish({action='install',baseUrl='http://127.0.0.
   try{await fs.writeFile(tmp,next,{encoding:'utf8',flag:'wx'});await fs.rename(tmp,file);}
   catch(e){await fs.rm(tmp,{force:true}).catch(()=>{});throw e;}
   return {file,backup,changed:true,action};
+}
+
+export function hasLocalSheetRegistration(xml,port,key,https=false) {
+  return Boolean(xml?.match(/<jspluginonline\b[^>]*\/\s*>/gi)?.some(element=>{
+    const attr=name=>element.match(new RegExp('\\s'+name+'\\s*=\\s*["\']([^"\']+)["\']','i'))?.[1];
+    if(attr('name')!=='LiveDocumentSheet'||attr('type')!=='et'||attr('enable')!=='true')return false;
+    try{
+      const url=new URL(attr('url'));
+      return url.protocol===(https?'https:':'http:')&&url.hostname==='127.0.0.1'&&
+        Number(url.port)===port&&url.pathname==='/wps-addon/local/'+key+'/'&&!url.search&&!url.hash;
+    }catch{return false;}
+  }));
 }

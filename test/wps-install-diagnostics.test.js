@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {setLocalTrust} from '../src/local-trust.js';
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,4 +54,30 @@ test('no XML comments, unknown add-ins, or URL values appear in either dry-run p
     assert.equal(result.changed,true);
     assert.doesNotMatch(JSON.stringify(result),/private-(?:comment|url|credential)/);
   }
+});
+
+test('authorized registration dry-run through the CLI is up-to-date and contains no key',async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),'livedoc-authorized-dry-run-'));
+  const env={...process.env,LIVEDOC_HOME:path.join(directory,'runtime'),LIVEDOC_WPS_ADDONS_DIR:directory,LIVEDOC_PORT:'18765'};
+  try{
+    const key=await setLocalTrust(true,env);
+    const file=path.join(directory,'publish.xml');
+    const xml=updateWpsPublishXml(null,url+'local/'+key+'/');
+    await writeFile(file,xml);
+    const out=execFileSync(process.execPath,['src/cli.js','wps','install','--dry-run'],{env,encoding:'utf8'});
+    const result=JSON.parse(out);
+    assert.equal(result.registration.status,'up-to-date');
+    assert.equal(result.changed,false);
+    assert(!out.includes(key));
+    assert(!('preview' in result));
+    assert.equal(await readFile(file,'utf8'),xml);
+    assert.deepEqual((await readdir(directory)).sort(),['publish.xml','runtime']);
+    const differs=xml.replace('enable="true"','enable="enable_dev"');
+    await writeFile(file,differs);
+    const preview=execFileSync(process.execPath,['src/cli.js','wps','install','--dry-run'],{env,encoding:'utf8'});
+    assert.equal(JSON.parse(preview).registration.status,'needs-update');
+    assert(!preview.includes(key));
+    assert.equal(await readFile(file,'utf8'),differs);
+    assert.deepEqual((await readdir(directory)).sort(),['publish.xml','runtime']);
+  }finally{await rm(directory,{recursive:true,force:true});}
 });
