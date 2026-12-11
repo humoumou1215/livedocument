@@ -1,9 +1,7 @@
 import {startBridge,runApprovedJob,verifyPairedDocument} from './client.js';
-import {wpsMetadata,wpsIdentity,wpsExecute} from './wps.js';
 import {officeMetadata,officeIdentity,officeExecute} from './office.js';
 
 const $=id=>document.getElementById(id);
-const isOffice=document.body.dataset.host==='office';
 let controller;
 function setStatus(s){$('status').textContent=s;}
 function approve(job,signal){
@@ -37,18 +35,10 @@ async function attach(){
   const {signal}=controller;
   $('connect').disabled=true;$('disconnect').disabled=false;
   try{
-    let metadata,getIdentity,execute;
-    if(isOffice){
-      await Office.onReady();
-      metadata=officeMetadata(Office);
-      getIdentity=()=>officeIdentity(Office);
-      execute=(script,verify)=>officeExecute(globalThis,script,metadata.kind,verify);
-    }else{
-      const getApplication=()=>globalThis.Application || globalThis.wps;
-      metadata=wpsMetadata(getApplication());
-      getIdentity=()=>wpsIdentity(getApplication());
-      execute=script=>wpsExecute(getApplication(),script);
-    }
+    await Office.onReady();
+    const metadata=officeMetadata(Office);
+    const getIdentity=()=>officeIdentity(Office);
+    const execute=(script,verify)=>officeExecute(globalThis,script,metadata.kind,verify);
     const pairedIdentity=getIdentity();
     const verify=()=>verifyPairedDocument(getIdentity,pairedIdentity);
     if(signal.aborted)return;
@@ -66,4 +56,4 @@ async function attach(){
 }
 $('connect').addEventListener('click',()=>{void attach();});
 $('disconnect').addEventListener('click',()=>{controller?.abort();});
-setStatus(isOffice?'Office bridge ready to pair':'WPS bridge ready to pair');
+setStatus('Office bridge ready to pair');

@@ -17,7 +17,7 @@ test('doctor guides clean Windows onboarding, stale registration, and missing br
   };
   const doctor=(platform='win32')=>wpsDoctor({connect,version:'test-version',env,platform});
   try{
-    assert.equal((await doctor('linux')).state,'WINDOWS_REQUIRED');
+    assert.equal((await doctor('linux')).state,'UNSUPPORTED_PLATFORM');
     assert.equal((await doctor()).state,'RUNTIME_UNREACHABLE');
     runtime={version:'old',port:18765};
     assert.equal((await doctor()).state,'RUNTIME_VERSION_MISMATCH');
@@ -27,7 +27,7 @@ test('doctor guides clean Windows onboarding, stale registration, and missing br
       policy:1,windowsWpsAllOpenWorkbooks:true,key:'a'.repeat(64)
     }));
     assert.equal((await doctor()).state,'TRUST_NOT_ENABLED');
-    const key=await setLocalTrust(true,env);
+    const key=await setLocalTrust(true,env,'win32');
     assert.notEqual(key,'a'.repeat(64));
     assert.equal((await doctor()).state,'REGISTRATION_MISMATCH');
     const {file}=await writeWpsPublish({directory:env.LIVEDOC_WPS_ADDONS_DIR,

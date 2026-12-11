@@ -1,20 +1,19 @@
 ---
 name: livedocument
-description: Work with open Windows WPS spreadsheets from the local CLI. Discover the intended workbook, run workbook-scoped JavaScript, and verify the result without pairing each document.
+description: Work with open Windows and macOS WPS spreadsheets from the local CLI. Discover the intended workbook, run workbook-scoped JavaScript, and verify the result without pairing each document.
 ---
 
 # Live Document
 
-Run on the same **Windows machine and account** as WPS. An installation grant is
+Run on the same **Windows or macOS machine and account** as WPS. An installation grant is
 not permission to inspect unrelated workbooks.
 
-1. If missing, install the official scoped package:
-   `npm install -g @humoumou/livedocument@next --registry=https://registry.npmjs.org`.
+1. If missing, install the verified package for this preview. The npm `next` tag may still point to an older build.
    Requires Node.js 20+. Run `livedoc --version` on a separate line; if the
-   command is not found, reopen the terminal and check `where livedoc`.
+   command is not found, reopen the terminal and check `where livedoc` (Windows) or `command -v livedoc` (macOS).
 2. Run `livedoc wps doctor` and follow its `next` field. Start the runtime
    before WPS. Only the user runs `livedoc wps install --trust-local-agent` once
-   to grant access to open workbooks and restart WPS. Do not pair each file.
+   to grant access to open workbooks and restart WPS. WPS has no manual pairing mode.
 3. Get TARGET from doctor or `livedoc targets` (`mode: local-wps`).
    `livedoc wps op --target TARGET --kind workbooks` lists BOOK IDs. Ask the
    user to open the file if missing, or choose if ambiguous; never guess from
@@ -51,6 +50,4 @@ return output.Value2;
 ```
 
 No native `Application`, filesystem, network, formulas, file opening, saving
-or closing in this mode. For a user who explicitly chooses the old manual
-workflow, `livedoc exec` is separate and still requires host approval. Do not
-switch to it to bypass an unavailable or denied operation.
+or closing in this mode. `livedoc exec` and pairing belong to Microsoft Office only. WPS Writer and Presentation are not supported; report an unavailable or denied WPS operation instead of switching modes.

@@ -1,19 +1,14 @@
-# WPS host setup (engineering preview)
+# WPS 表格设置
 
-Windows WPS 表格一次授权请见 [本机 Agent 模式](WPS-LOCAL-AGENT.md)。下方是仍支持的旧手动配对模式。
+Windows 和 macOS 使用同一个[本机一次授权流程](WPS-LOCAL-AGENT.md)，没有手动配对备用入口。仅登记 WPS 表格；WPS 文字与演示当前不支持。Microsoft Office 的[独立配对流程](OFFICE.md)不变。
 
-1. Install Node.js 20+, run `livedoc start`; browse to `http://127.0.0.1:18765/wps-addon/` to verify the runtime serves the WPS add-in assets.
-2. The development add-in is exposed at `http://127.0.0.1:18765/wps-addon/` (or the matching HTTPS URL when TLS is enabled). The sample `ribbon.xml` adds a **Live Document → Connect CLI** ribbon control, and `main.js` opens the `/bridge/wps.html` task pane.
-3. Run `livedoc wps install --dry-run` to inspect the proposed configuration, then `livedoc wps install` to register the three add-in contexts in the platform’s `publish.xml`. Existing configurations are preserved, and the original file is backed up. **Close and restart WPS**. Run `livedoc wps uninstall` to remove only Live Document registrations. This is best-effort WPS deployment, not a verified signed installer. Different WPS builds support different installation modes. The legacy `jsplugins.xml` mode is restricted on newer builds; prefer `publish.xml` where available.
-4. In WPS, open a saved disposable test document and click **Connect CLI**. In the terminal run `livedoc pair`, enter the returned code in the WPS task pane, and click Connect.
-5. Run `livedoc targets`, then a simple read: `livedoc exec --target TARGET --code 'return Application.Selection.Address()'` (spreadsheet only). Approve the displayed script in the pane before its timeout.
+升级前先保存文件并完全退出 WPS。用 `livedoc wps install --dry-run` 预检（不写入、URL 已脱敏）；`livedoc wps install --trust-local-agent` 由本机用户执行，替换当前账号中 Live Document 的旧注册，只保留表格授权注册，并备份原配置。其他加载项不变。已具备同范围授权时，普通 `livedoc wps install` 仅修复注册，不会生成新授权。
 
-If the ribbon does not appear, use the WPS add-in debugger and verify the main.js/ribbon.xml resources. If the panel reports `Application unavailable`, it was not opened in a supported WPS add-in execution context. **The WPS installation and real host execution path have not been verified on WPS desktop in CI**. Older WPS 2016 JS add-in browser environments may lack the ESM/async/fetch features this preview uses.
+macOS 既往实测过旧版配置加载，尚未实测本版一次授权后的后台连接及工作簿事件。若宿主不能加载或无法安全识别工作簿，记录版本和 `livedoc wps doctor` 状态，不回退到旧配对。撤销用 `livedoc wps revoke`；撤销并移除注册用 `livedoc wps uninstall`。
 
-Official documentation:
-- https://open.wps.cn/documents/app-integration-dev/wps365/client/wpsoffice/wps-integration-mode/wps-addin-development/wps-addin-development-instructions
-- https://open.wps.cn/documents/app-integration-dev/wps365/client/wpsoffice/jsapi/addin-api/Application/obj
+## 预检结果
 
-## Interpreting install dry-run output
-
-`registration.status` distinguishes `missing`, `needs-update`, and `up-to-date` for managed entries; `registration.entries` shows the per-entry status and changed attribute names. The existing `changed` flag still reports byte-level differences, including formatting. Dry-run does not write XML. The optional `preview` shows managed entries only, redacts all URLs, and is not installable XML.
+`registration.status` 区分 `missing`、`needs-update` 和 `up-to-date`。
+`registration.entries` 列出相关条目、不同的属性名或待移除的旧注册。
+`changed` 仍表示 XML 字节变化（包括格式）。预检不写入；
+`preview` 仅含托管表格条目，隐藏 URL，不能用于安装。
