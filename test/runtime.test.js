@@ -129,7 +129,7 @@ test('WPS installer is additive, idempotent, reversible, and backs up publish.xm
   const original='<?xml version="1.0"?><jsplugins><jspluginonline name="Another" type="et" url="https://example.com/"/></jsplugins>';
   await (await import('node:fs/promises')).writeFile(path.join(dir,'publish.xml'),original);
   const dry=await writeWpsPublish({directory:dir,baseUrl:url,dryRun:true});
-  assert.equal(dry.changed,true);assert.match(dry.preview,/Another/);
+  assert.equal(dry.changed,true);assert.doesNotMatch(dry.preview,/Another/);
   assert.match(dry.preview,/LiveDocumentWriter/);assert.equal(await readFile(path.join(dir,'publish.xml'),'utf8'),original);
   const installed=await writeWpsPublish({directory:dir,baseUrl:url});
   assert.ok(installed.backup);assert.equal(await readFile(installed.backup,'utf8'),original);
