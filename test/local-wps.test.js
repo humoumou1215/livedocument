@@ -83,6 +83,18 @@ test('installed grant attaches WPS without pairing; CLI reads and writes two ope
       assert.equal(a.range.NumberFormat,'General');
       assert.equal(a.range.Value2,11);
       assert.equal(b.range.NumberFormat,'0.00');
+      mock.emit('WorkbookBeforeSave',b,true);
+      const pending=(await op('--kind','workbooks')).result;
+      assert.deepEqual(pending,{status:'non-actionable',reason:'SAVE_PENDING',workbooks:[{name:'a.xlsx'},{name:'b.xlsx'}]});
+      await assert.rejects(()=>op('--kind','write','--book',book,'--sheet','Sheet1','--range','A1','--values-file',values),/save is still pending/);
+      assert.equal(a.range.Value2,11);
+      assert.equal(b.range.Value2,50);
+      const auditPending=(await fs.readFile(auditPath(env),'utf8')).trim().split('\n').map(JSON.parse).at(-3);
+      assert.equal(auditPending.operation,'workbooks');
+      assert.equal(auditPending.event,'finished');
+      assert.equal(auditPending.ok,true);
+      assert(!('workbooks' in auditPending));
+      mock.emit('WorkbookAfterSave',b,true);
       const beforeClose=requestedAtExecution;
       mock.emit('WorkbookBeforeClose',b); mock.setBooks([a]); const after=(await op('--kind','workbooks')).result;
       assert.equal(after.length,1);

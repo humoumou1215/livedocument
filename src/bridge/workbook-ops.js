@@ -97,6 +97,25 @@ export function makeWorkbookOperations(app) {
     lifecycle=true;
   }catch{dispose();}
 
+  function pendingWorkbookMetadata(){
+    const unavailable={status:'unavailable',reason:'SAVE_PENDING'};
+    const snapshotRevision=revision;
+    try{
+      const books=app.Workbooks, count=books.Count;
+      if(!Number.isSafeInteger(count)||count<0||count>200)return unavailable;
+      const workbooks=[];
+      for(let i=1;i<=count;i++){
+        // Host display label only, never Name-derived identity or any other workbook field.
+        const name=books.Item(i).Name;
+        const plain=typeof name==='string'&&name.trim()&&name.length<=255&&
+          !/[\\/:?&#%<>|\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name);
+        workbooks.push({name:plain?name:null});
+      }
+      if(books.Count!==count||revision!==snapshotRevision)return unavailable;
+      return {status:count?'non-actionable':'empty',reason:'SAVE_PENDING',workbooks};
+    }catch{return unavailable;}
+  }
+
   function openBooks(){
     if(!lifecycle)throw Error('This WPS host does not provide workbook lifecycle events; local workbook operations are unavailable');
     if(saveDepth>0)throw Error(SAVE_PENDING);
@@ -129,6 +148,7 @@ export function makeWorkbookOperations(app) {
   }
   async function execute(op,beforeWrite=()=>{}){
     validateOperation(op);
+    if(op.kind==='workbooks'&&lifecycle&&saveDepth>0)return pendingWorkbookMetadata();
     const live=openBooks();
     if(op.kind==='workbooks')return [...live].map(([id,{name}])=>({id,name}));
     const entry=live.get(op.book);

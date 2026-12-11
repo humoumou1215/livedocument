@@ -11,6 +11,41 @@ export function wpsAddonDirectory(platform=process.platform,env=process.env,home
   return path.join(home,'.local','share','Kingsoft','wps','jsaddons');
 }
 function xmlEscape(s){return s.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');}
+const registrationAttributes=['type','url','enable'];
+const xmlEntities={amp:'&',quot:'"',apos:"'",lt:'<',gt:'>'};
+function registrations(xml){
+  const found=new Map();
+  const text=(xml??'').replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g,'');
+  for(const match of text.matchAll(/<jspluginonline\s+((?:"[^"]*"|'[^']*'|[^"'<>])*)\/\s*>/gi)){
+    const fields=Object.create(null);
+    for(const [,key,,value] of match[1].matchAll(/(?:^|\s+)([\w:-]+)\s*=\s*(["'])(.*?)\2/gs)){
+      fields[key.toLowerCase()]=value.replace(/&(amp|quot|apos|lt|gt);/g,(_,key)=>xmlEntities[key]);
+    }
+    if(!RESERVED.test(fields.name))continue;
+    const entries=found.get(fields.name)??[];
+    entries.push(fields);
+    found.set(fields.name,entries);
+  }
+  return found;
+}
+function registrationDiagnostics(current,next){
+  const existing=registrations(current), desired=registrations(next);
+  const entries=PLUGINS.map(([name])=>{
+    const matches=existing.get(name);
+    if(!matches)return {name,status:'missing'};
+    if(matches.length!==1)return {name,status:'needs-update',reason:'duplicate-registration'};
+    const attributes=registrationAttributes.filter(key=>matches[0][key]!==desired.get(name)?.at(-1)?.[key]);
+    return attributes.length?{name,status:'needs-update',attributes}:{name,status:'up-to-date'};
+  });
+  const status=entries.some(entry=>entry.status==='missing')?'missing':
+    entries.some(entry=>entry.status==='needs-update')?'needs-update':'up-to-date';
+  return {status,entries};
+}
+function redactedPreview(action){
+  const entries=action==='install'?PLUGINS.map(([name,type])=>
+    `  <jspluginonline name="${name}" type="${type}" url="[redacted]" enable="true"/>\n`).join(''):'';
+  return `<jsplugins>\n${entries}</jsplugins>\n`;
+}
 export function updateWpsPublishXml(existing,baseUrl,action='install'){
   if(!['install','uninstall'].includes(action))throw Error('Invalid action');
   const original=existing?.trim()||'<?xml version="1.0" encoding="UTF-8"?>\n<jsplugins>\n</jsplugins>';
@@ -36,8 +71,13 @@ export async function writeWpsPublish({action='install',baseUrl='http://127.0.0.
   try{current=await fs.readFile(file,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
   if(action==='uninstall' && current===null)return {file,changed:false,reason:'No publish.xml exists'};
   const next=updateWpsPublishXml(current,baseUrl,action);
+  if(dryRun){
+    const changed=next!==current;
+    return {file,changed,
+      ...(action==='install'?{registration:registrationDiagnostics(current,next)}:{}),
+      ...(changed?{preview:redactedPreview(action)}:{})};
+  }
   if(next===current)return {file,changed:false};
-  if(dryRun)return {file,changed:true,preview:next};
   await fs.mkdir(directory,{recursive:true});
   let backup=null;
   if(current!==null){

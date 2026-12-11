@@ -75,8 +75,8 @@ Use disposable workbooks first; a script error does not roll back prior calls.
 `;
 const option=(args,key)=>{const i=args.indexOf(key);return i>=0?args[i+1]:undefined;};
 async function readStdin(){let s='';for await(const c of process.stdin){s+=c;if(s.length>128*1024)throw Error('Input too large');}return s;}
-async function connect(path,method='GET',data,signal) {
-  const s=await loadState();const url=`${s.https?'https':'http'}://127.0.0.1:${s.port}${path}`;
+async function connect(path,method='GET',data,signal,state) {
+  const s=state??await loadState();const url=`${s.https?'https':'http'}://127.0.0.1:${s.port}${path}`;
   const response=await fetch(url,{method,headers:{Authorization:`Bearer ${s.token}`,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined,signal:signal??AbortSignal.timeout(135_000)});
   const result=await response.json();if(!response.ok||!result.ok){const e=new Error(result.error?.message||`HTTP ${response.status}`);e.code=result.error?.code;throw e;}return result;
 }
@@ -157,13 +157,22 @@ async function main(){
     if(!dryRun&&action==='uninstall')await setLocalTrust(false);
     if(action==='install'){
       const key=grant&&!dryRun?await setLocalTrust(true):await localTrustKey(process.env);
-      if(key||grant)url+=dryRun?'local/INSTALL_KEY_REDACTED/':'local/'+key+'/';
+      // Compare the real desired registration; the installer emits a redacted preview.
+      if(key||grant)url+='local/'+(key??'INSTALL_KEY_REDACTED')+'/';
     }
     const result=await writeWpsPublish({action,baseUrl:url,dryRun});
     console.log(JSON.stringify({ok:true,...result,...grant&&{localAgentTrust:!dryRun,scope:'all open WPS spreadsheets; scripts can read and make supported edits to their selected workbook'}}));return;
   }
   if(cmd==='stop'){console.log(JSON.stringify(await connect('/v1/stop','POST',{})));return;}
-  if(cmd==='status'){console.log(JSON.stringify(await connect('/v1/status')));return;}
+  if(cmd==='status'){
+    let state;
+    try{state=await loadState();}
+    catch(e){
+      if(e.code!=='ENOENT')throw e;
+      throw Object.assign(Error('Runtime is not running. Run `livedoc start` to start it.'),{code:'RUNTIME_NOT_RUNNING'});
+    }
+    console.log(JSON.stringify(await connect('/v1/status','GET',undefined,undefined,state)));return;
+  }
   if(cmd==='pair'){console.log(JSON.stringify(await connect('/v1/pair-code','POST',{})));return;}
   if(cmd==='targets'){console.log(JSON.stringify(await connect('/v1/targets')));return;}
   if(cmd==='exec') {

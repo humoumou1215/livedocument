@@ -67,3 +67,20 @@ TARGET 来自 doctor，BOOK 来自该目标的工作簿列表。关闭再打开�
 `livedoc wps revoke` 立即撤销授权；`livedoc wps uninstall` 还会移除注册。
 撤销不能回滚已执行的写入，也不能保证中断已经送入 WPS 的调用。同一个 Windows
 账号下能读本地 Runtime 状态的程序属于同一信任边界。
+
+
+### WPS 保存状态不明确时的列表
+
+`livedoc wps op --target TARGET --kind workbooks` 在正常状态下仍返回
+`result: [{id, name}, …]`。保护开启时，返回 `result` 对象，
+`reason` 为 `SAVE_PENDING`：
+
+- `status: "non-actionable"`：宿主报告了一份显示名快照。无工作簿 ID，
+  不能执行读写；无法安全显示的名称为 `null`。名称可能重复。
+- `status: "empty"`：宿主这次报告零本；不代表保存已结束。
+- `status: "unavailable"`：宿主无法提供一致或有界的列表。不等于零本。
+
+这份快照只读取当前宿主报告的列表和显示名，不读取路径或单元格，不更新
+工作簿 ID，也不解除保存保护。完成保存后，应重新列出目标；若已取消但
+仍被阻挡，不要自动重试或回放。只有用户决定时才完整退出并重开 WPS 表格，
+然后重新获取目标和工作簿 ID。
