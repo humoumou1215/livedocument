@@ -1,6 +1,6 @@
 {
   "name": "@humoumou/livedocument",
-  "version": "0.1.2-next.1",
+  "version": "0.1.2-next.3",
   "description": "CLI-first local bridge to active Office documents",
   "type": "module",
   "bin": {
