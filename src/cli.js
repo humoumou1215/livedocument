@@ -6,8 +6,11 @@ import {createRuntime} from './runtime.js';
 import {loadState, DEFAULT_PORT} from './settings.js';
 import {writeWpsPublish} from './wps-install.js';
 
+const {version} = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
+
 const usage=`Live Document CLI (Node.js 20+)
 Usage:
+  livedoc --version             Print package version
   livedoc start                 Start local runtime in background
   livedoc serve                 Run runtime in foreground
   livedoc stop                  Stop local runtime
@@ -34,6 +37,7 @@ async function connect(path,method='GET',data,state) {
 async function main(){
   const [cmd,...args]=process.argv.slice(2);
   if(!cmd||['help','-h','--help'].includes(cmd)){process.stdout.write(usage);return;}
+  if(cmd==='--version'||cmd==='-v'){console.log(version);return;}
   if(cmd==='serve') {
     const cert=process.env.LIVEDOC_TLS_CERT,key=process.env.LIVEDOC_TLS_KEY;
     if(Boolean(cert)!==Boolean(key))throw Error('LIVEDOC_TLS_CERT and LIVEDOC_TLS_KEY must both be provided');

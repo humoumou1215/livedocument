@@ -2,11 +2,11 @@
 
 **CLI-first local bridge to the Office document you are working on.** A zero-dependency Node.js runtime plus thin WPS / Microsoft Office task-pane adapters. It does **not** embed an AI agent, implement an alternative document model, or expose MCP.
 
-> **Status: v0.1.0 engineering preview.** CLI, HTTP runtime, pairing, routing, mock WPS and mock Office.js execution have automated tests. **Real WPS and Microsoft Office installation / live editing have not been verified on actual desktop hosts.** This is not a production-ready Office add-in or general-purpose JavaScript sandbox.
+> **Status: v0.1.1 engineering preview.** CLI, HTTP runtime, pairing, routing, mock WPS and mock Office.js execution have automated tests. **Real WPS and Microsoft Office installation / live editing have not been verified on actual desktop hosts.** This is not a production-ready Office add-in or general-purpose JavaScript sandbox.
 
 ## Development status / 开发进度
 
-> **Last updated: 2026-11-13 · Current version: v0.1.0 · Stage: engineering preview (not production-ready).**
+> **Last updated: 2026-12-03 · Current version: v0.1.1 · Stage: engineering preview (not production-ready).**
 > 当前结论：**CLI + Runtime + Bridge 代码闭环已经建立，自动化验证覆盖模拟宿主；真实 WPS / Microsoft Office 读写尚未通过实机验收。** 表中的“已实现”指代码存在，不代表所有桌面宿主已可用。
 
 ### Progress checklist / 功能完成情况
@@ -22,9 +22,9 @@
 | `livedoc wps install/uninstall` | 🟡 | `publish.xml` 保留原条目、幂等、备份、dry-run 有测试；不同 WPS 安装版的真实注册流程未验收 |
 | Microsoft Office Bridge（Excel / Word / PowerPoint） | 🟡 | Office.js 适配器与 sideload manifest 已提交；证书、WebView/CSP 与真实读写尚未验证 |
 | 跨平台自动化检查 | ✅ | GitHub Actions 配置为 Windows / macOS / Linux 上运行 `npm run check`、`npm test`；**不包含**真实 Office 桌面验收 |
-| 文档身份与误写保护 | ⬜ | 目前 Target 是配对时的执行上下文；文档切换/重命名后的执行前身份校验待实现 |
-| 安全执行与可恢复性 | ⬜ | 缺少可靠的读/写区分、宿主侧写操作确认、强制终止、事务回滚/撤销；超时后不得盲目重试 |
-| 可分发安装包与正式发布 | ⬜ | 暂无签名安装包、自动更新和经过实机测试的完整安装/卸载流程 |
+| 文档身份与误写保护 | 🟡 | 面板批准前后对照保存路径/URL，不一致或无法识别则拒绝；有模拟回归，待实机验证 |
+| 安全执行与可恢复性 | 🟡 | 面板逐条展示原始脚本并要求批准；待实机验证。无沙箱、读写分类、强制终止或自动回滚 |
+| 可分发安装包与正式发布 | 🟡 | npm 打包及离线安装冒烟测试；暂无签名宿主安装包、自动更新或实机安装验收 |
 
 **验证口径：** 通过 `npm run check && npm test` 代表静态语法检查和模拟执行路径通过；**不代表 WPS 或 Office 的生产可用性、安装兼容性或安全审核通过**。最新自动化状态以 [GitHub Actions](https://github.com/humoumou1215/livedocument/actions) 为准。
 
@@ -32,7 +32,7 @@
 
 1. **WPS 实机兼容：** Windows WPS 2016、较新 Windows WPS、UOS WPS、macOS WPS 的加载项注册、WebView JavaScript 特性和 JS API 行为可能不同；旧环境可能缺少 ESM / `async` / `fetch`。
 2. **Office.js 动态代码执行：** Office WebView 的 CSP 可能禁止 `new Function`；不能以放宽安全设置代替适配，应先实测，再决定是否改为受控操作协议。
-3. **文档指向正确性：** 配对时采集的文档名称可能过期。必须防止切换文档后把 Agent 命令写进错误文档。
+3. **文档指向正确性：** 执行前校验配对的保存路径或 URL；同一路径重新打开或替换文档尚无法区分。
 4. **写入安全和超时：** 当前调用脚本没有沙箱；Runtime 超时并不保证宿主脚本已停止，也没有自动回滚。
 5. **安装交付：** Microsoft Office 当前需要手动准备可信本地 HTTPS 证书和 sideload；WPS 安装器还需要各平台真实验证。
 
@@ -54,7 +54,7 @@
 - [ ] **补兼容性矩阵**：Windows WPS 2016 / 较新版 WPS / UOS WPS / macOS WPS；分别标记 *未测、通过、失败、暂不支持*，不得以 CI 代替实机结果。
 - [ ] **修复发现的 Bridge 兼容问题**；在真实宿主验证文档关闭、切换、重命名、双开、多 Target。
 - [ ] **再推进 Office.js Excel**：可信本地证书、加载项 sideload、只读测试、写入测试、CSP 失败路径。
-- [ ] **最后完成发布前安全门槛**：写操作确认、目标身份复核、超时语义、日志脱敏与安装回滚。
+- [ ] **实测安全门槛**：拒绝脚本、切换文档、批准等待超时以及宿主失败后不重放；继续验证日志脱敏与安装回滚。
 
 ### Project boundaries / 不在当前范围
 
@@ -85,18 +85,19 @@ The browser-side bridge initiates outbound requests to localhost; the CLI does n
 Node.js **20 or newer**. No npm dependencies, network access, model subscription, or MCP server is required to run the CLI and runtime. Office.js itself is loaded from Microsoft's hosted script by the Office bridge, so **Microsoft Office integration is not fully offline out of the box**.
 
 ```sh
-git clone https://github.com/humoumou1215/livedocument.git
-cd livedocument
-npm test
-npm link           # optional: makes `livedoc` available in PATH
-livedoc start      # or `node src/cli.js start`
+npm install -g livedocument@0.1.1  # once this version is listed on npm
+livedoc --version
+livedoc start
 livedoc status
-livedoc pair       # prints 8-digit code valid for 120 seconds
+livedoc pair
 ```
+
+Before the registry release, install a verified tarball with
+`npm install -g ./livedocument-0.1.1.tgz`. For source builds and package verification see [Release and smoke testing](docs/RELEASE.md).
 
 For WPS, run `livedoc wps install --dry-run` to inspect the changes, then `livedoc wps install` and restart WPS. The installer preserves other entries and backs up any existing `publish.xml`; `livedoc wps uninstall` removes only the entries it added.
 
-Then open the appropriate host bridge **from within the Office application**, enter the code, and click Connect. See [WPS setup](docs/WPS.md) and [Office setup](docs/OFFICE.md). Merely opening the page in a normal browser will **not** give it WPS or Office API access.
+Save a disposable test document first. Then open the appropriate host bridge **from within the Office application**, enter the code, and click Connect. See [WPS setup](docs/WPS.md) and [Office setup](docs/OFFICE.md). Merely opening the page in a normal browser will **not** give it WPS or Office API access.
 
 ```sh
 livedoc targets
@@ -114,13 +115,13 @@ livedoc exec --target OFFICE_TARGET_ID --code 'const r=context.workbook.getSelec
 livedoc stop
 ```
 
-Use `--stdin` for piping JS from shell, and `--timeout 30000` to control execution time (1–120 seconds). All commands produce one JSON object on stdout and use nonzero exit status on errors. `livedoc serve` runs in the foreground for debugging; `livedoc start` starts a detached runtime.
+Each script waits for approval in the paired task pane. Use `--stdin` to pipe a script and `--timeout 120000` to allow more time for approval (default 30 seconds, maximum 120, including queue time). Operational commands produce JSON; errors are on stderr with a nonzero exit status. Help and version use plain text. `livedoc serve` runs in the foreground for debugging; `livedoc start` starts a detached runtime.
 
 ## Execution contract
 
 Scripts are the **body of an async function** executed inside the paired host. Use `return ...` to send a JSON-serializable result. WPS scripts receive `Application` (its native object model); Microsoft Office scripts receive `context` inside `Excel.run`, `Word.run`, or `PowerPoint.run`. Office.js reads may need `load` + `await context.sync()` before accessing properties. The Office wrapper calls `context.sync()` again on successful return. This is not a unified Office object model.
 
-**Do not execute scripts from untrusted sources.** Dynamic execution is explicitly not isolated from the add-in environment, and current build does not classify reads vs writes. The 8-digit pairing code is a consent step, not an execution sandbox. A timed-out script can still finish in the host; the runtime disconnects its target rather than risking overlapping subsequent writes. See [security](docs/SECURITY.md).
+**Do not execute scripts from untrusted sources.** Dynamic execution is not isolated from the add-in environment. The pane requires explicit approval for every script because the bridge cannot classify reads versus writes. Approval and the 8-digit pairing code are not an execution sandbox. A timed-out script can still finish in the host; the runtime disconnects its target rather than risking overlapping subsequent writes. See [security](docs/SECURITY.md).
 
 ## Implementation and known limitations
 
@@ -143,6 +144,7 @@ For Windows, protect the state directory with your user account's filesystem per
 ```sh
 npm run check
 npm test
+npm run test:package
 ```
 
 Zero external dependencies. CI runs Node's built-in test runner on Linux/Windows/macOS. The [agent guide](skills/livedocument/SKILL.md) has compact command usage. [Architecture](docs/ARCHITECTURE.md) documents transport and invariants.
